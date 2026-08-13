@@ -13,6 +13,7 @@ export async function checkBiometricSupport(): Promise<{
   enrolled: boolean;
   type: string;
 }> {
+  console.log("[EXPO LOG][BIOMETRICS] Checking hardware and enrollment status...");
   const hasHardware = await LocalAuthentication.hasHardwareAsync();
   const isEnrolled = await LocalAuthentication.isEnrolledAsync();
   const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
@@ -23,6 +24,7 @@ export async function checkBiometricSupport(): Promise<{
     ? 'Fingerprint'
     : 'Biometrics';
 
+  console.log("[EXPO LOG][BIOMETRICS] Biometric support check result:", { supported: hasHardware, enrolled: isEnrolled, type });
   return { supported: hasHardware, enrolled: isEnrolled, type };
 }
 
@@ -31,12 +33,14 @@ export async function checkBiometricSupport(): Promise<{
  * Returns true on success.
  */
 export async function authenticateWithBiometrics(promptMessage = 'Verify your identity'): Promise<boolean> {
+  console.log("[EXPO LOG][BIOMETRICS] Prompting biometric authentication with message:", promptMessage);
   const result = await LocalAuthentication.authenticateAsync({
     promptMessage,
     fallbackLabel: 'Use PIN',
     disableDeviceFallback: false,
     cancelLabel: 'Cancel',
   });
+  console.log("[EXPO LOG][BIOMETRICS] Authentication result success:", result.success);
   return result.success;
 }
 
@@ -44,6 +48,7 @@ export async function authenticateWithBiometrics(promptMessage = 'Verify your id
  * Save credentials to SecureStore so biometric login can retrieve them later.
  */
 export async function saveBiometricCredentials(email: string, password: string): Promise<void> {
+  console.log("[EXPO LOG][BIOMETRICS] Saving biometric credentials to SecureStore for email:", email);
   await SecureStore.setItemAsync(BIOMETRIC_EMAIL_KEY, email);
   await SecureStore.setItemAsync(BIOMETRIC_PASSWORD_KEY, password);
   await SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, 'true');
@@ -54,13 +59,21 @@ export async function saveBiometricCredentials(email: string, password: string):
  * Returns null if no credentials are saved.
  */
 export async function loadBiometricCredentials(): Promise<{ email: string; password: string } | null> {
+  console.log("[EXPO LOG][BIOMETRICS] Loading biometric credentials from SecureStore...");
   const enabled = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
-  if (enabled !== 'true') return null;
+  if (enabled !== 'true') {
+    console.log("[EXPO LOG][BIOMETRICS] Biometrics not enabled on this device.");
+    return null;
+  }
 
   const email = await SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY);
   const password = await SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY);
 
-  if (!email || !password) return null;
+  if (!email || !password) {
+    console.log("[EXPO LOG][BIOMETRICS] Missing stored email or password.");
+    return null;
+  }
+  console.log("[EXPO LOG][BIOMETRICS] Loaded biometric credentials successfully.");
   return { email, password };
 }
 
@@ -72,10 +85,19 @@ export async function isBiometricLoginEnabled(): Promise<boolean> {
   return val === 'true';
 }
 
+export async function setBiometricEnabledFlag(enabled: boolean): Promise<void> {
+  if (enabled) {
+    await SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, 'true');
+  } else {
+    await SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY);
+  }
+}
+
 /**
  * Clear stored biometric credentials (e.g. on logout).
  */
 export async function clearBiometricCredentials(): Promise<void> {
+  console.log("[EXPO LOG][BIOMETRICS] Clearing biometric credentials from SecureStore.");
   await SecureStore.deleteItemAsync(BIOMETRIC_EMAIL_KEY);
   await SecureStore.deleteItemAsync(BIOMETRIC_PASSWORD_KEY);
   await SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY);

@@ -564,10 +564,10 @@ CRITICAL RULES FOR action FIELD:
 
           if (matchedBanks.length === 0) {
             assistantResponse = {
-              message: `I couldn't find a bank matching "${bankName}". Could you double-check the bank name? Common examples: Access Bank, GTBank, Zenith Bank, UBA, First Bank, OPay, Kuda, etc.`,
-              type: "text",
+              message: `I couldn't find a bank matching "${bankName}". Please select your recipient's bank below:`,
+              type: "bank-selection",
               action: "none",
-              data: { amount, account_number: accountNumber, bank_name: bankName },
+              data: { amount, account_number: accountNumber, attempted_bank: bankName },
             };
           } else if (matchedBanks.length > 3) {
             // Too many matches - ask to be more specific

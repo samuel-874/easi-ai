@@ -23,6 +23,7 @@ export default function PinSetupModal() {
   const [pin, setPin] = useState(['', '', '', '', '', '']);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isProvisioningDva, setIsProvisioningDva] = useState(false);
+  const [stableShow, setStableShow] = useState(false);
   const pinRefs = useRef<(TextInput | null)[]>([]);
 
   const isPinMissing = Boolean(user && !authLoading && profile && !profile.pin_hash);
@@ -57,7 +58,21 @@ export default function PinSetupModal() {
     }
   }, [isDvaMissing, user]);
 
-  if (!isPinMissing) return null;
+  useEffect(() => {
+    let timeout: ReturnType<typeof setTimeout>;
+    if (isPinMissing) {
+      timeout = setTimeout(() => {
+        setStableShow(true);
+      }, 800);
+    } else {
+      setStableShow(false);
+    }
+    return () => {
+      if (timeout) clearTimeout(timeout);
+    };
+  }, [isPinMissing]);
+
+  if (!stableShow) return null;
 
   const handlePinInput = (val: string, idx: number) => {
     const p = [...pin];
@@ -89,7 +104,7 @@ export default function PinSetupModal() {
 
   return (
     <Modal
-      visible={isPinMissing}
+      visible={stableShow}
       animationType="slide"
       transparent
       statusBarTranslucent

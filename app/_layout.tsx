@@ -9,6 +9,11 @@ import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { ToastProvider } from '@/lib/toast-context';
 import PinSetupModal from '@/components/pin-setup-modal';
 
+import * as SplashScreen from 'expo-splash-screen';
+
+// Keep native splash screen visible while app initializes
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
 // ─── Auth Guard ───────────────────────────────────────────────────────────────
 function AuthGuard() {
   const { user, isLoading } = useAuth();
@@ -20,6 +25,10 @@ function AuthGuard() {
 
     const inAuthGroup = segments[0] === '(auth)';
     const inAppGroup = segments[0] === '(app)';
+    const isIndex = !segments[0] || (segments[0] as string) === 'index';
+
+    // Allow root index route to handle initial splash screen routing
+    if (isIndex) return;
 
     if (!user && !inAuthGroup) {
       // Not logged in — redirect to login

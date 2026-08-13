@@ -1,5 +1,6 @@
 import { Colors } from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
+import AppLogo from "@/components/ui/app-logo";
 import {
   authenticateWithBiometrics,
   checkBiometricSupport,
@@ -207,13 +208,7 @@ export default function SignInScreen() {
         >
           {/* Brand mark */}
           <View style={styles.brandSection}>
-            <View style={styles.logoWrap}>
-              <View style={styles.logoSquare}>
-                <Text style={styles.logoE}>e</Text>
-              </View>
-              <View style={styles.logoDot} />
-            </View>
-            <Text style={styles.brandName}>easi</Text>
+            <AppLogo size={48} showText textStyle={styles.brandName} />
           </View>
 
           {/* Hero headline */}

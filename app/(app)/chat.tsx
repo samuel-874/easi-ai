@@ -1,8 +1,14 @@
 import Sidebar from "@/components/sidebar";
+import AppLogo from "@/components/ui/app-logo";
+import CopiedToast from "@/components/ui/copied-toast";
+import TransferVerificationModal from "@/components/transfer-verification-modal";
+import BiometricSetupModal from "@/components/biometric-setup-modal";
 import { Colors } from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";
+import { checkBiometricSupport, isBiometricLoginEnabled } from "@/lib/biometrics";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -188,12 +194,27 @@ const hdr = StyleSheet.create({
 // ─────────────────────────────────────────────
 // USER BUBBLE
 // ─────────────────────────────────────────────
-function UserBubble({ text, timestamp }: { text: string; timestamp: string }) {
+// ─────────────────────────────────────────────
+// USER BUBBLE
+// ─────────────────────────────────────────────
+function UserBubble({
+  text,
+  timestamp,
+  onCopy,
+}: {
+  text: string;
+  timestamp: string;
+  onCopy?: (text: string) => void;
+}) {
   return (
     <View style={bbl.userOuter}>
-      <View style={bbl.userBubble}>
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onLongPress={() => onCopy?.(text)}
+        style={bbl.userBubble}
+      >
         <Text style={bbl.userText}>{text}</Text>
-      </View>
+      </TouchableOpacity>
       <Text style={bbl.ts}>{timestamp}</Text>
     </View>
   );
@@ -202,16 +223,26 @@ function UserBubble({ text, timestamp }: { text: string; timestamp: string }) {
 // ─────────────────────────────────────────────
 // AI BUBBLE
 // ─────────────────────────────────────────────
-function AIBubble({ text, timestamp }: { text: string; timestamp: string }) {
+function AIBubble({
+  text,
+  timestamp,
+  onCopy,
+}: {
+  text: string;
+  timestamp: string;
+  onCopy?: (text: string) => void;
+}) {
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View style={{ flex: 1 }}>
-        <View style={bbl.aiBubble}>
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onLongPress={() => onCopy?.(text)}
+          style={bbl.aiBubble}
+        >
           <Text style={bbl.aiText}>{text}</Text>
-        </View>
+        </TouchableOpacity>
         <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
       </View>
     </View>
@@ -222,19 +253,23 @@ function InsightBubble({
   text,
   timestamp,
   data,
+  onCopy,
 }: {
   text: string;
   timestamp: string;
   data?: any;
+  onCopy?: (text: string) => void;
 }) {
   const summary = data?.summary ?? text;
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View style={{ flex: 1 }}>
-        <View style={[bbl.aiBubble, bbl.cardBubble]}>
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onLongPress={() => onCopy?.(summary)}
+          style={[bbl.aiBubble, bbl.cardBubble]}
+        >
           <Text style={bbl.cardTitle}>
             {data?.category ?? "Spending Insight"}
           </Text>
@@ -244,7 +279,7 @@ function InsightBubble({
               Total: ₦{data.total.toLocaleString("en-NG")}
             </Text>
           ) : null}
-        </View>
+        </TouchableOpacity>
         <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
       </View>
     </View>
@@ -255,10 +290,12 @@ function TransferBubble({
   text,
   timestamp,
   data,
+  onCopy,
 }: {
   text: string;
   timestamp: string;
   data?: any;
+  onCopy?: (text: string) => void;
 }) {
   const recipient = data?.recipient?.name ?? data?.recipient_name ?? data?.recipientName ?? "Recipient";
   const bank = data?.recipient?.bankName ?? data?.bank_name ?? data?.bankName ?? "Bank";
@@ -275,11 +312,13 @@ function TransferBubble({
 
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View style={{ flex: 1 }}>
-        <View style={[bbl.aiBubble, bbl.cardBubble]}>
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onLongPress={() => onCopy?.(`${recipient} - ${bank} (${accountNumber}): ${amount}`)}
+          style={[bbl.aiBubble, bbl.cardBubble]}
+        >
           <Text style={bbl.cardTitle}>Transfer Summary</Text>
           <Text style={bbl.cardLine}>{recipient}</Text>
           <Text style={bbl.cardMeta}>{bank}</Text>
@@ -287,7 +326,7 @@ function TransferBubble({
           <Text style={bbl.cardAmount}>{amount}</Text>
           {fee ? <Text style={bbl.cardMeta}>Fee: {fee}</Text> : null}
           <Text style={[bbl.aiText, { marginTop: 8 }]}>{text}</Text>
-        </View>
+        </TouchableOpacity>
         <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
       </View>
     </View>
@@ -300,12 +339,20 @@ function TransferConfirmationBubble({
   data,
   onConfirm,
   onCancel,
+  onCopy,
+  isProcessing = false,
+  isConfirmed = false,
+  isFailed = false,
 }: {
   text: string;
   timestamp: string;
   data?: any;
   onConfirm: () => void;
   onCancel: () => void;
+  onCopy?: (text: string) => void;
+  isProcessing?: boolean;
+  isConfirmed?: boolean;
+  isFailed?: boolean;
 }) {
   const recipient = data?.recipient_name ?? "Recipient";
   const bank = data?.bank_name ?? "Bank";
@@ -323,40 +370,97 @@ function TransferConfirmationBubble({
       ? `₦${data.total.toLocaleString("en-NG")}`
       : null;
 
+  const isDisabled = isProcessing || isConfirmed;
+
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View style={{ flex: 1 }}>
-        <View style={[bbl.aiBubble, bbl.cardBubble, { borderColor: Colors.primary }]}>
-          <Text style={bbl.cardTitle}>Confirm Transfer</Text>
+        <TouchableOpacity
+          activeOpacity={0.95}
+          onLongPress={() => onCopy?.(`Confirm Transfer: ${recipient} - ${bank} (${accountNumber}): ${amount}`)}
+          style={[
+            bbl.aiBubble,
+            bbl.cardBubble,
+            { borderColor: isConfirmed ? "#00E5A0" : Colors.primary },
+          ]}
+        >
+          <Text style={bbl.cardTitle}>
+            {isConfirmed ? "Transfer Confirmed" : "Confirm Transfer"}
+          </Text>
           <Text style={bbl.cardLine}>{recipient}</Text>
           <Text style={bbl.cardMeta}>{bank}</Text>
           <Text style={bbl.cardMeta}>{accountNumber}</Text>
           <Text style={bbl.cardAmount}>{amount}</Text>
           {fee ? <Text style={bbl.cardMeta}>Fee: {fee}</Text> : null}
-          {total ? <Text style={[bbl.cardMeta, { fontWeight: "700", color: Colors.textPrimary }]}>Total: {total}</Text> : null}
+          {total ? (
+            <Text
+              style={[
+                bbl.cardMeta,
+                { fontWeight: "700", color: Colors.textPrimary },
+              ]}
+            >
+              Total: {total}
+            </Text>
+          ) : null}
 
           <View style={confirmStyles.btnRow}>
             <TouchableOpacity
-              style={confirmStyles.cancelBtn}
+              style={[
+                confirmStyles.cancelBtn,
+                isDisabled && confirmStyles.disabledBtn,
+              ]}
               onPress={onCancel}
+              disabled={isDisabled}
               activeOpacity={0.7}
             >
-              <Ionicons name="close-circle-outline" size={16} color={Colors.textMuted} />
+              <Ionicons
+                name="close-circle-outline"
+                size={16}
+                color={Colors.textMuted}
+              />
               <Text style={confirmStyles.cancelText}>Cancel</Text>
             </TouchableOpacity>
+
             <TouchableOpacity
-              style={confirmStyles.confirmBtn}
+              style={[
+                confirmStyles.confirmBtn,
+                isDisabled && confirmStyles.disabledBtn,
+                isConfirmed && { backgroundColor: "#00E5A0" },
+              ]}
               onPress={onConfirm}
+              disabled={isDisabled}
               activeOpacity={0.7}
             >
-              <Ionicons name="checkmark-circle-outline" size={16} color={Colors.white} />
-              <Text style={confirmStyles.confirmText}>Confirm</Text>
+              {isProcessing ? (
+                <>
+                  <ActivityIndicator size="small" color={Colors.white} />
+                  <Text style={confirmStyles.confirmText}>Processing...</Text>
+                </>
+              ) : isConfirmed ? (
+                <>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={Colors.white}
+                  />
+                  <Text style={confirmStyles.confirmText}>Confirmed</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={16}
+                    color={Colors.white}
+                  />
+                  <Text style={confirmStyles.confirmText}>
+                    {isFailed ? "Retry Confirm" : "Confirm"}
+                  </Text>
+                </>
+              )}
             </TouchableOpacity>
           </View>
-        </View>
+        </TouchableOpacity>
         <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
       </View>
     </View>
@@ -367,10 +471,12 @@ function TransferResultBubble({
   text,
   timestamp,
   data,
+  onCopy,
 }: {
   text: string;
   timestamp: string;
   data?: any;
+  onCopy?: (text: string) => void;
 }) {
   const isSuccess = data?.status !== "failed";
   const recipient = data?.recipient_name ?? "Recipient";
@@ -387,18 +493,36 @@ function TransferResultBubble({
 
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View style={{ flex: 1 }}>
-        <View style={[bbl.aiBubble, bbl.cardBubble, { borderColor: isSuccess ? "#00E5A0" : "#FF4D6D" }]}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onLongPress={() => onCopy?.(`${text} (Ref: ${reference})`)}
+          style={[
+            bbl.aiBubble,
+            bbl.cardBubble,
+            { borderColor: isSuccess ? "#00E5A0" : "#FF4D6D" },
+          ]}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              marginBottom: 6,
+            }}
+          >
             <Ionicons
               name={isSuccess ? "checkmark-circle" : "close-circle"}
               size={20}
               color={isSuccess ? "#00E5A0" : "#FF4D6D"}
             />
-            <Text style={[bbl.cardTitle, { marginBottom: 0, color: isSuccess ? "#00E5A0" : "#FF4D6D" }]}>
+            <Text
+              style={[
+                bbl.cardTitle,
+                { marginBottom: 0, color: isSuccess ? "#00E5A0" : "#FF4D6D" },
+              ]}
+            >
               {isSuccess ? "Transfer Sent" : "Transfer Failed"}
             </Text>
           </View>
@@ -406,9 +530,13 @@ function TransferResultBubble({
           <Text style={bbl.cardMeta}>{bank}</Text>
           <Text style={bbl.cardAmount}>{amount}</Text>
           {reference ? <Text style={bbl.cardMeta}>Ref: {reference}</Text> : null}
-          {balanceAfter ? <Text style={[bbl.cardMeta, { marginTop: 4 }]}>New Balance: {balanceAfter}</Text> : null}
+          {balanceAfter ? (
+            <Text style={[bbl.cardMeta, { marginTop: 4 }]}>
+              New Balance: {balanceAfter}
+            </Text>
+          ) : null}
           <Text style={[bbl.aiText, { marginTop: 8 }]}>{text}</Text>
-        </View>
+        </TouchableOpacity>
         <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
       </View>
     </View>
@@ -452,6 +580,9 @@ const confirmStyles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: Colors.white,
+  },
+  disabledBtn: {
+    opacity: 0.6,
   },
 });
 
@@ -569,9 +700,7 @@ function TypingIndicator() {
 
   return (
     <View style={bbl.aiOuter}>
-      <View style={bbl.aiMark}>
-        <Text style={bbl.aiMarkText}>E</Text>
-      </View>
+      <AppLogo size={28} />
       <View
         style={[bbl.aiBubble, { paddingVertical: 14, paddingHorizontal: 18 }]}
       >
@@ -600,6 +729,490 @@ const typ = StyleSheet.create({
 // ─────────────────────────────────────────────
 // COMPOSER
 // ─────────────────────────────────────────────
+// ─────────────────────────────────────────────
+// BANK SELECTION (Redesigned — colorful cards)
+// ─────────────────────────────────────────────
+
+// Brand-inspired color palette for each bank
+const BANK_BRAND_COLORS: Record<string, { bg: string; text: string; accent: string }> = {
+  OPay: { bg: "#E8F9EE", text: "#1A8D48", accent: "#2DB966" },
+  Moniepoint: { bg: "#E6F0FF", text: "#1A4DAA", accent: "#2B6CD4" },
+  PalmPay: { bg: "#FFF0E6", text: "#B85C1A", accent: "#E07628" },
+  GTBank: { bg: "#FFF3E0", text: "#C65D00", accent: "#FF8F00" },
+  "Access Bank": { bg: "#FCE4EC", text: "#AD1457", accent: "#E91E63" },
+  "Zenith Bank": { bg: "#FFEBEE", text: "#B71C1C", accent: "#E53935" },
+  "United Bank For Africa": { bg: "#FFF3E0", text: "#BF360C", accent: "#E64A19" },
+  "First Bank": { bg: "#E3F2FD", text: "#0D47A1", accent: "#1976D2" },
+  "Kuda Bank": { bg: "#F3E5F5", text: "#6A1B9A", accent: "#9C27B0" },
+  "Wema Bank (ALAT)": { bg: "#FCE4EC", text: "#880E4F", accent: "#C2185B" },
+  "Fidelity Bank": { bg: "#E8F5E9", text: "#1B5E20", accent: "#388E3C" },
+  "Stanbic IBTC": { bg: "#E3F2FD", text: "#01579B", accent: "#0288D1" },
+};
+
+const FALLBACK_BANK_COLOR = { bg: Colors.primaryMuted, text: Colors.primary, accent: Colors.primaryLight };
+
+const getBankColor = (name: string) =>
+  BANK_BRAND_COLORS[name] ?? FALLBACK_BANK_COLOR;
+
+const getBankInitials = (name: string) => {
+  const words = name.replace(/[()]/g, "").split(/\s+/);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+};
+
+const POPULAR_BANKS = [
+  { name: "OPay", code: "999992" },
+  { name: "Moniepoint", code: "50515" },
+  { name: "PalmPay", code: "999991" },
+  { name: "GTBank", code: "058" },
+  { name: "Access Bank", code: "044" },
+  { name: "Zenith Bank", code: "057" },
+  { name: "United Bank For Africa", code: "033" },
+  { name: "First Bank", code: "011" },
+  { name: "Kuda Bank", code: "50211" },
+  { name: "Wema Bank (ALAT)", code: "035" },
+  { name: "Fidelity Bank", code: "070" },
+  { name: "Stanbic IBTC", code: "221" },
+];
+
+function BankSelectionBubble({
+  text,
+  timestamp,
+  data,
+  onSelectBank,
+  onCopy,
+}: {
+  text: string;
+  timestamp: string;
+  data?: any;
+  onSelectBank: (bankName: string) => void;
+  onCopy?: (text: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const attemptedBank = data?.attempted_bank || data?.bank_name || "";
+  const bankList = data?.popular_banks || POPULAR_BANKS;
+
+  const filteredBanks = bankList.filter((b: any) =>
+    b.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const handleSelect = (bankName: string) => {
+    if (selected) return;
+    setSelected(bankName);
+    onSelectBank(bankName);
+  };
+
+  return (
+    <View style={bbl.aiOuter}>
+      <AppLogo size={28} />
+      <View style={{ flex: 1 }}>
+        <TouchableOpacity
+          activeOpacity={0.95}
+          onLongPress={() => onCopy?.(text)}
+          style={[bbl.aiBubble, bbl.cardBubble, { borderColor: Colors.primary }]}
+        >
+          {/* Header with accent stripe */}
+          <View style={bankSelStyles.header}>
+            <View style={bankSelStyles.headerAccent} />
+            <View style={bankSelStyles.headerContent}>
+              <View style={bankSelStyles.headerIconWrap}>
+                <Ionicons
+                  name={selected ? "checkmark-circle" : "business"}
+                  size={16}
+                  color={Colors.white}
+                />
+              </View>
+              <Text style={bankSelStyles.headerTitle}>
+                {selected ? "Bank Selected ✓" : "Select Recipient Bank"}
+              </Text>
+            </View>
+          </View>
+
+          {/* Subtitle */}
+          <Text style={bankSelStyles.subtitle}>
+            {selected
+              ? `You chose ${selected} as the recipient bank.`
+              : attemptedBank
+              ? `Couldn't find "${attemptedBank}". Pick from the banks below:`
+              : text || "Tap a bank below to continue your transfer:"}
+          </Text>
+
+          {!selected ? (
+            <>
+              {/* Elevated Search Bar */}
+              <View style={bankSelStyles.searchWrap}>
+                <View style={bankSelStyles.searchIconWrap}>
+                  <Ionicons name="search" size={15} color={Colors.primary} />
+                </View>
+                <TextInput
+                  style={bankSelStyles.searchInput}
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search banks..."
+                  placeholderTextColor={Colors.textMuted}
+                />
+                {search.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => setSearch("")}
+                    style={bankSelStyles.clearBtn}
+                  >
+                    <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* Section label */}
+              <View style={bankSelStyles.sectionRow}>
+                <Ionicons name="star" size={11} color={Colors.accentDark} />
+                <Text style={bankSelStyles.sectionLabel}>
+                  {search ? `Results (${filteredBanks.length})` : "Popular Banks"}
+                </Text>
+              </View>
+
+              {/* 2-Column Card Grid */}
+              {filteredBanks.length > 0 ? (
+                <View style={bankSelStyles.grid}>
+                  {filteredBanks.map((bank: any) => {
+                    const colors = getBankColor(bank.name);
+                    const initials = getBankInitials(bank.name);
+                    return (
+                      <TouchableOpacity
+                        key={bank.name}
+                        style={[
+                          bankSelStyles.card,
+                          { backgroundColor: colors.bg, borderColor: colors.accent + "40" },
+                        ]}
+                        onPress={() => handleSelect(bank.name)}
+                        activeOpacity={0.65}
+                      >
+                        <View
+                          style={[
+                            bankSelStyles.cardAvatar,
+                            { backgroundColor: colors.accent },
+                          ]}
+                        >
+                          <Text style={bankSelStyles.cardAvatarText}>{initials}</Text>
+                        </View>
+                        <Text
+                          style={[bankSelStyles.cardName, { color: colors.text }]}
+                          numberOfLines={1}
+                        >
+                          {bank.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                /* Empty state */
+                <View style={bankSelStyles.emptyState}>
+                  <Ionicons
+                    name="search-outline"
+                    size={28}
+                    color={Colors.textMuted}
+                  />
+                  <Text style={bankSelStyles.emptyText}>
+                    No bank found for "{search}"
+                  </Text>
+                  <Text style={bankSelStyles.emptyHint}>
+                    Try a different spelling
+                  </Text>
+                </View>
+              )}
+            </>
+          ) : (
+            /* Selected state — show the chosen bank card prominently */
+            <View style={bankSelStyles.selectedWrap}>
+              {(() => {
+                const colors = getBankColor(selected);
+                const initials = getBankInitials(selected);
+                return (
+                  <View
+                    style={[
+                      bankSelStyles.selectedCard,
+                      { backgroundColor: colors.bg, borderColor: colors.accent },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        bankSelStyles.selectedAvatar,
+                        { backgroundColor: colors.accent },
+                      ]}
+                    >
+                      <Text style={bankSelStyles.selectedAvatarText}>
+                        {initials}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[bankSelStyles.selectedName, { color: colors.text }]}
+                      >
+                        {selected}
+                      </Text>
+                      <Text style={bankSelStyles.selectedHint}>Recipient bank</Text>
+                    </View>
+                    <View
+                      style={[
+                        bankSelStyles.selectedCheck,
+                        { backgroundColor: colors.accent },
+                      ]}
+                    >
+                      <Ionicons name="checkmark" size={14} color="#fff" />
+                    </View>
+                  </View>
+                );
+              })()}
+            </View>
+          )}
+        </TouchableOpacity>
+        <Text style={[bbl.ts, { marginLeft: 2 }]}>{timestamp}</Text>
+      </View>
+    </View>
+  );
+}
+
+const bankSelStyles = StyleSheet.create({
+  // Header
+  header: {
+    marginBottom: 8,
+    marginTop: -2,
+  },
+  headerAccent: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: Colors.accent,
+    width: 40,
+    marginBottom: 10,
+  },
+  headerContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: Colors.primary,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  headerTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: Colors.primary,
+    letterSpacing: 0.3,
+  },
+
+  // Subtitle
+  subtitle: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+
+  // Search
+  searchWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: Colors.bg,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Colors.primary + "30",
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    marginBottom: 12,
+    gap: 4,
+  },
+  searchIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: Colors.primaryMuted,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: "500",
+    paddingVertical: 6,
+  },
+  clearBtn: {
+    padding: 6,
+  },
+
+  // Section label
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginBottom: 8,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: Colors.textMuted,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+  },
+
+  // 2-Column grid
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  card: {
+    width: "47.5%" as any,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  cardAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  cardAvatarText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#FFFFFF",
+    letterSpacing: 0.3,
+  },
+  cardName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+
+  // Empty state
+  emptyState: {
+    alignItems: "center",
+    paddingVertical: 20,
+    gap: 6,
+  },
+  emptyText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: Colors.textSecondary,
+  },
+  emptyHint: {
+    fontSize: 12,
+    color: Colors.textMuted,
+  },
+
+  // Selected state
+  selectedWrap: {
+    marginTop: 4,
+  },
+  selectedCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  selectedAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  selectedAvatarText: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#FFFFFF",
+  },
+  selectedName: {
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  selectedHint: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  selectedCheck: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+});
+
+const COMMON_PHRASES = [
+  "Send 3k to 9153065907 OPAY...",
+  "Transfer ₦5,000 to Abbey at GTBank...",
+  "Send ₦10,000 to 0123456789 Zenith Bank...",
+  "Check my available balance...",
+  "How much did I spend on food this month?...",
+  "Send ₦2,500 to Moniepoint 50515...",
+];
+
+function useAnimatedPlaceholder(active: boolean) {
+  const [placeholderText, setPlaceholderText] = useState("");
+
+  useEffect(() => {
+    if (!active) {
+      setPlaceholderText("");
+      return;
+    }
+
+    let phraseIdx = 0;
+    let charIdx = 0;
+    let isDeleting = false;
+    let timerId: any;
+
+    function tick() {
+      const phrase = COMMON_PHRASES[phraseIdx];
+
+      if (!isDeleting) {
+        charIdx++;
+        setPlaceholderText(phrase.slice(0, charIdx));
+
+        if (charIdx >= phrase.length) {
+          isDeleting = true;
+          timerId = setTimeout(tick, 1800);
+          return;
+        }
+        timerId = setTimeout(tick, 50);
+      } else {
+        charIdx--;
+        setPlaceholderText(phrase.slice(0, charIdx));
+
+        if (charIdx <= 0) {
+          isDeleting = false;
+          phraseIdx = (phraseIdx + 1) % COMMON_PHRASES.length;
+          timerId = setTimeout(tick, 350);
+          return;
+        }
+        timerId = setTimeout(tick, 25);
+      }
+    }
+
+    timerId = setTimeout(tick, 100);
+
+    return () => clearTimeout(timerId);
+  }, [active]);
+
+  return placeholderText;
+}
+
 function Composer({
   value,
   onChangeText,
@@ -611,6 +1224,7 @@ function Composer({
 }) {
   const [focused, setFocused] = useState(false);
   const hasText = value.trim().length > 0;
+  const animatedPlaceholder = useAnimatedPlaceholder(!value && !focused);
 
   return (
     <View style={cmp.outer}>
@@ -622,7 +1236,11 @@ function Composer({
           style={cmp.input}
           value={value}
           onChangeText={onChangeText}
-          placeholder="Send money, ask anything…"
+          placeholder={
+            focused
+              ? "Type your prompt..."
+              : animatedPlaceholder || "Send money, ask anything…"
+          }
           placeholderTextColor={Colors.textMuted}
           multiline
           maxLength={400}
@@ -706,6 +1324,80 @@ export default function ChatScreen() {
   const [balanceHidden, setBalanceHidden] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(false);
 
+  // Transfer confirmation state tracking
+  const [pendingConfirmations, setPendingConfirmations] = useState<Set<string>>(new Set());
+  const [confirmedTransfers, setConfirmedTransfers] = useState<Set<string>>(new Set());
+  const [failedTransfers, setFailedTransfers] = useState<Set<string>>(new Set());
+
+  const pendingConfirmationsRef = useRef<Set<string>>(new Set());
+  pendingConfirmationsRef.current = pendingConfirmations;
+  const confirmedTransfersRef = useRef<Set<string>>(new Set());
+  confirmedTransfersRef.current = confirmedTransfers;
+
+  // Toast state for copying message to clipboard
+  const [copiedToastVisible, setCopiedToastVisible] = useState(false);
+
+  // Verification & Biometrics setup modal state
+  const [verifyingTransferData, setVerifyingTransferData] = useState<{
+    confirmationMsgId: string;
+    data: any;
+  } | null>(null);
+  const [verificationModalVisible, setVerificationModalVisible] = useState(false);
+  const [biometricSetupModalVisible, setBiometricSetupModalVisible] = useState(false);
+  const [biometricType, setBiometricType] = useState('Face ID');
+
+  const checkBiometricSetupPrompt = useCallback(async () => {
+    try {
+      const { supported, enrolled, type } = await checkBiometricSupport();
+      const isEnabled = await isBiometricLoginEnabled();
+      const userHasBiometricEnabled = profile?.biometric_enabled || isEnabled;
+      if (supported && enrolled && !userHasBiometricEnabled) {
+        setBiometricType(type);
+        setTimeout(() => {
+          setBiometricSetupModalVisible(true);
+        }, 1000);
+      }
+    } catch (err) {
+      console.log("Error checking biometric setup prompt:", err);
+    }
+  }, [profile?.biometric_enabled]);
+
+  const handleInitiateTransferVerification = useCallback((item: ChatMessageItem) => {
+    setVerifyingTransferData({
+      confirmationMsgId: item.id,
+      data: item.data,
+    });
+    setVerificationModalVisible(true);
+  }, []);
+
+  const handleCopyMessage = useCallback(async (text: string) => {
+    if (!text) return;
+    try {
+      console.log("[EXPO LOG][CHAT] Holding message — copying to clipboard:", text.slice(0, 40));
+      let copied = false;
+      try {
+        const Clipboard = require("expo-clipboard");
+        if (Clipboard && typeof Clipboard.setStringAsync === "function") {
+          await Clipboard.setStringAsync(text);
+          copied = true;
+        }
+      } catch (e) {}
+
+      if (!copied && typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      } catch {}
+
+      setCopiedToastVisible(true);
+    } catch (err) {
+      console.error("[EXPO LOG][CHAT] Error copying message to clipboard:", err);
+    }
+  }, []);
+
   const flatListRef = useRef<FlatList>(null);
 
   // Helper: Format message timestamp
@@ -774,7 +1466,7 @@ export default function ChatScreen() {
         }));
         setMessages(formatted);
       } else {
-        setMessages([getWelcomeMessage()]);
+        setMessages([]);
       }
 
       if (showLoading) setIsLoadingMessages(false);
@@ -783,7 +1475,7 @@ export default function ChatScreen() {
         150,
       );
     },
-    [user, getWelcomeMessage],
+    [user],
   );
 
   const loadLatestSession = useCallback(
@@ -806,28 +1498,28 @@ export default function ChatScreen() {
       } else {
         setActiveSessionId(null);
         setSessionTitle(null);
-        setMessages([getWelcomeMessage()]);
+        setMessages([]);
       }
     },
-    [user, getWelcomeMessage, loadSessionMessages],
+    [user, loadSessionMessages],
   );
 
-  // Initialize: Load latest chat session if available
+  const handleNewChat = useCallback(() => {
+    setActiveSessionId(null);
+    setSessionTitle("New Conversation");
+    setMessages([]);
+  }, []);
+
+  // Initialize: Start with a fresh/new chat session on app launch
   useEffect(() => {
     if (!user) return;
 
-    loadLatestSession();
-  }, [user, loadLatestSession]);
+    handleNewChat();
+  }, [user, handleNewChat]);
 
   const handleSelectSession = (sessionId: string) => {
     setActiveSessionId(sessionId);
     loadSessionMessages(sessionId);
-  };
-
-  const handleNewChat = () => {
-    setActiveSessionId(null);
-    setSessionTitle("New Conversation");
-    setMessages([getWelcomeMessage()]);
   };
 
   const handleRefresh = useCallback(async () => {
@@ -862,6 +1554,21 @@ export default function ChatScreen() {
     const text = inputText.trim();
     if (!text || !user) return;
 
+    // Check if the last message in history is a transfer confirmation card and user is confirming via text
+    const lastMsg = messages[messages.length - 1];
+    const isConfirmingPendingTransfer =
+      lastMsg &&
+      lastMsg.type === "transfer-confirmation" &&
+      /^(yes|confirm|proceed|go ahead|send|pay|send it)$/i.test(text.trim());
+
+    if (isConfirmingPendingTransfer) {
+      setInputText("");
+      handleInitiateTransferVerification(lastMsg);
+      return;
+    }
+
+    console.log("[EXPO LOG][CHAT] User sending message:", text);
+
     setInputText("");
     const ts = new Date().toLocaleTimeString([], {
       hour: "2-digit",
@@ -886,6 +1593,7 @@ export default function ChatScreen() {
       if (!targetSessionId) {
         const generatedTitle =
           text.length > 36 ? `${text.slice(0, 36)}...` : text;
+        console.log("[EXPO LOG][SUPABASE] Creating new chat session row for user:", user.id);
         const { data: newSession, error: sessionErr } = await supabase
           .from("chat_sessions")
           .insert({
@@ -898,16 +1606,18 @@ export default function ChatScreen() {
           .single();
 
         if (newSession) {
+          console.log("[EXPO LOG][SUPABASE] Created chat session with id:", newSession.id);
           targetSessionId = newSession.id;
           setActiveSessionId(newSession.id);
           setSessionTitle(newSession.title);
         } else if (sessionErr) {
-          console.error("Client session creation error:", sessionErr);
+          console.error("[EXPO LOG][SUPABASE] Client session creation error:", sessionErr);
         }
       }
 
       // ── 2. SAVE USER MESSAGE WITH VALID SESSION_ID ──────────────────────
       if (targetSessionId) {
+        console.log("[EXPO LOG][SUPABASE] Inserting user message into ai_messages, session_id:", targetSessionId);
         await supabase.from("ai_messages").insert({
           user_id: user.id,
           session_id: targetSessionId,
@@ -918,6 +1628,7 @@ export default function ChatScreen() {
       }
 
       // ── 3. CALL SUPABASE EDGE FUNCTION `ask-ai` ─────────────────────────
+      console.log("[EXPO LOG][EDGE_FUNCTION] Invoking ask-ai edge function for message:", text);
       const { data, error } = await supabase.functions.invoke("ask-ai", {
         body: {
           session_id: targetSessionId,
@@ -928,6 +1639,7 @@ export default function ChatScreen() {
       setIsTyping(false);
 
       if (error || !data?.success) {
+        console.error("[EXPO LOG][EDGE_FUNCTION] Error from ask-ai edge function:", error || data);
         const fallbackAiMsg =
           data?.error ||
           error?.message ||
@@ -953,6 +1665,7 @@ export default function ChatScreen() {
           timestamp: ts,
         });
       } else {
+        console.log("[EXPO LOG][EDGE_FUNCTION] ask-ai edge function succeeded:", { type: data.type, session_id: data.session_id });
         if (data.session_id && data.session_id !== activeSessionId) {
           setActiveSessionId(data.session_id);
           targetSessionId = data.session_id;
@@ -1002,9 +1715,12 @@ export default function ChatScreen() {
           timestamp: ts,
         });
 
-        // Refresh profile balance after a transfer result
+        // Refresh profile balance & check biometrics prompt after a transfer result
         if (data.type === "transfer-result") {
           refreshProfile();
+          if (data.data?.status !== "failed") {
+            checkBiometricSetupPrompt();
+          }
         }
       }
     } catch (e: any) {
@@ -1022,7 +1738,23 @@ export default function ChatScreen() {
 
   // Programmatic send for confirmation/cancel button presses
   const sendDirectMessage = useCallback(
-    (text: string) => {
+    (text: string, confirmationMsgId?: string) => {
+      // Request-level guard: If confirmation is already in-flight or confirmed, reject immediately
+      if (confirmationMsgId) {
+        if (
+          pendingConfirmationsRef.current.has(confirmationMsgId) ||
+          confirmedTransfersRef.current.has(confirmationMsgId)
+        ) {
+          return;
+        }
+        setPendingConfirmations((prev) => new Set(prev).add(confirmationMsgId));
+        setFailedTransfers((prev) => {
+          const next = new Set(prev);
+          next.delete(confirmationMsgId);
+          return next;
+        });
+      }
+
       setInputText(text);
       // Delay slightly so state updates, then trigger send
       setTimeout(() => {
@@ -1062,15 +1794,37 @@ export default function ChatScreen() {
             setIsTyping(false);
 
             if (error || !data?.success) {
+              if (confirmationMsgId) {
+                setFailedTransfers((prev) =>
+                  new Set(prev).add(confirmationMsgId),
+                );
+                setPendingConfirmations((prev) => {
+                  const next = new Set(prev);
+                  next.delete(confirmationMsgId);
+                  return next;
+                });
+              }
               addMsg({
                 id: `a-${Date.now()}`,
                 role: "assistant",
                 type: "text",
-                content: data?.error || error?.message || "Something went wrong.",
+                content:
+                  data?.error || error?.message || "Something went wrong.",
                 created_at: new Date().toISOString(),
                 timestamp: ts,
               });
             } else {
+              if (confirmationMsgId) {
+                setConfirmedTransfers((prev) =>
+                  new Set(prev).add(confirmationMsgId),
+                );
+                setPendingConfirmations((prev) => {
+                  const next = new Set(prev);
+                  next.delete(confirmationMsgId);
+                  return next;
+                });
+              }
+
               if (data.session_id && data.session_id !== activeSessionId) {
                 setActiveSessionId(data.session_id);
               }
@@ -1083,13 +1837,24 @@ export default function ChatScreen() {
                 created_at: new Date().toISOString(),
                 timestamp: ts,
               });
-              // Refresh profile balance after transfer
+              // Refresh profile balance & check biometrics prompt after transfer
               if (data.type === "transfer-result") {
                 refreshProfile();
+                if (data.data?.status !== "failed") {
+                  checkBiometricSetupPrompt();
+                }
               }
             }
           } catch {
             setIsTyping(false);
+            if (confirmationMsgId) {
+              setFailedTransfers((prev) => new Set(prev).add(confirmationMsgId));
+              setPendingConfirmations((prev) => {
+                const next = new Set(prev);
+                next.delete(confirmationMsgId);
+                return next;
+              });
+            }
             addMsg({
               id: `a-${Date.now()}`,
               role: "assistant",
@@ -1102,12 +1867,27 @@ export default function ChatScreen() {
         })();
       }, 50);
     },
-    [activeSessionId, user, refreshProfile],
+    [activeSessionId, user, refreshProfile, checkBiometricSetupPrompt],
   );
+
+  const handleVerificationSuccess = useCallback(() => {
+    setVerificationModalVisible(false);
+    if (verifyingTransferData?.confirmationMsgId) {
+      const msgId = verifyingTransferData.confirmationMsgId;
+      setVerifyingTransferData(null);
+      sendDirectMessage("Yes, confirm the transfer", msgId);
+    }
+  }, [verifyingTransferData, sendDirectMessage]);
 
   const renderMessage = ({ item }: { item: ChatMessageItem }) => {
     if (item.role === "user") {
-      return <UserBubble text={item.content} timestamp={item.timestamp} />;
+      return (
+        <UserBubble
+          text={item.content}
+          timestamp={item.timestamp}
+          onCopy={handleCopyMessage}
+        />
+      );
     }
 
     if (item.type === "transfer-confirmation") {
@@ -1116,8 +1896,12 @@ export default function ChatScreen() {
           text={item.content}
           timestamp={item.timestamp}
           data={item.data}
-          onConfirm={() => sendDirectMessage("Yes, confirm the transfer")}
-          onCancel={() => sendDirectMessage("Cancel the transfer")}
+          isProcessing={pendingConfirmations.has(item.id)}
+          isConfirmed={confirmedTransfers.has(item.id)}
+          isFailed={failedTransfers.has(item.id)}
+          onConfirm={() => handleInitiateTransferVerification(item)}
+          onCancel={() => sendDirectMessage("Cancel the transfer", item.id)}
+          onCopy={handleCopyMessage}
         />
       );
     }
@@ -1128,6 +1912,7 @@ export default function ChatScreen() {
           text={item.content}
           timestamp={item.timestamp}
           data={item.data}
+          onCopy={handleCopyMessage}
         />
       );
     }
@@ -1138,6 +1923,26 @@ export default function ChatScreen() {
           text={item.content}
           timestamp={item.timestamp}
           data={item.data}
+          onCopy={handleCopyMessage}
+        />
+      );
+    }
+
+    if (item.type === "bank-selection") {
+      return (
+        <BankSelectionBubble
+          text={item.content}
+          timestamp={item.timestamp}
+          data={item.data}
+          onSelectBank={(selectedBank) => {
+            const amount = item.data?.amount ? `₦${item.data.amount.toLocaleString("en-NG")}` : "";
+            const acc = item.data?.account_number || "";
+            const msgText = acc
+              ? `Transfer ${amount} to ${acc} at ${selectedBank}`.trim()
+              : `The bank is ${selectedBank}`;
+            sendDirectMessage(msgText);
+          }}
+          onCopy={handleCopyMessage}
         />
       );
     }
@@ -1151,16 +1956,28 @@ export default function ChatScreen() {
           text={item.content}
           timestamp={item.timestamp}
           data={item.data}
+          onCopy={handleCopyMessage}
         />
       );
     }
 
-    return <AIBubble text={item.content} timestamp={item.timestamp} />;
+    return (
+      <AIBubble
+        text={item.content}
+        timestamp={item.timestamp}
+        onCopy={handleCopyMessage}
+      />
+    );
   };
 
   return (
     <View style={[main.container, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" backgroundColor={Colors.bg} />
+      <CopiedToast
+        visible={copiedToastVisible}
+        message="Copied!"
+        onHide={() => setCopiedToastVisible(false)}
+      />
 
       <ChatHeader
         balanceHidden={balanceHidden}
@@ -1229,6 +2046,31 @@ export default function ChatScreen() {
         activeSessionId={activeSessionId}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewChat}
+      />
+
+      <TransferVerificationModal
+        visible={verificationModalVisible}
+        transferData={
+          verifyingTransferData?.data
+            ? {
+                recipientName: verifyingTransferData.data.recipient_name,
+                amount: verifyingTransferData.data.amount,
+                bankName: verifyingTransferData.data.bank_name,
+                accountNumber: verifyingTransferData.data.account_number,
+              }
+            : null
+        }
+        onVerified={handleVerificationSuccess}
+        onCancel={() => {
+          setVerificationModalVisible(false);
+          setVerifyingTransferData(null);
+        }}
+      />
+
+      <BiometricSetupModal
+        visible={biometricSetupModalVisible}
+        biometricType={biometricType}
+        onClose={() => setBiometricSetupModalVisible(false)}
       />
     </View>
   );

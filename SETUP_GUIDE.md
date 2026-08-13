@@ -41,9 +41,14 @@ This guide walks you step-by-step through setting up **Supabase**, **Paystack**,
 
 ## Step 2: Get your Paystack Secret Key
 
-1. Go to [https://dashboard.paystack.com](https://dashboard.paystack.com) and log in (or create a test account).
+1. Go to [https://dashboard.paystack.com](https://dashboard.paystack.com) and log in (or create an account).
 2. Go to **Settings** → **API Keys & Webhooks**.
 3. Copy your **Secret Key** (`sk_test_xxxxxxxxxxxxxxxx` for testing, or `sk_live_xxxx` for production).
+4. **Enable Transfers / Activate Business**:
+   - Go to **Settings** → **Preferences** → **Transfers** (or **Transfer Control**) and ensure Transfers/Payouts are enabled.
+   - If your account is in Test or Live mode, complete any pending compliance/profile steps in **Settings** → **Compliance** so your business status is active.
+   - If Paystack transfers return `"You cannot initiate third party payouts because your business is inactive"`, complete your business activation on Paystack or reach out to Paystack Support to enable third-party payouts on your account.
+
 
 ---
 
@@ -140,3 +145,17 @@ npx expo start
 3. **Biometrics Prompt**: You'll be prompted to enable Face ID / Fingerprint immediately after signup and login.
 4. **Biometric Login**: Log out and tap "Use Face ID or Fingerprint" to verify fast biometric sign in.
 5. **AI Chat**: Type *"How much can I spend on food this month?"* or *"Analyze my spending"*. The app invokes the `ask-ai` Edge Function, queries your transactions in Supabase, and streams Gemini's AI response!
+
+---
+
+## Troubleshooting
+
+### Paystack Error: "You cannot initiate third party payouts because your business is inactive..."
+- **Cause**: Paystack's API rejected the transfer because the Paystack business account attached to your `PAYSTACK_SECRET_KEY` has not enabled transfers/payouts or has pending business activation/compliance.
+- **Fix**:
+  1. Log into your [Paystack Dashboard](https://dashboard.paystack.com).
+  2. Navigate to **Settings** → **Preferences** → **Transfers** (or **Transfer Control**) and toggle Transfers on.
+  3. Navigate to **Settings** → **Compliance** (or complete the dashboard onboarding steps) to submit required business details to activate payouts.
+  4. If using test keys (`sk_test_...`), verify that your secret key in Supabase Edge Function secrets matches your active Paystack account: `supabase secrets set PAYSTACK_SECRET_KEY=sk_test_...`.
+  5. If you are in live mode, contact Paystack Support to enable third-party payouts on your registered business profile.
+

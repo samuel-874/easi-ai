@@ -52,16 +52,42 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const { firstName, lastName, email, pin } = await req.json();
+    let { firstName, lastName, email, phone, pin } = await req.json();
+
+    // Fetch profile details if any required details are missing/blank
+    if (!phone || !firstName || !lastName) {
+      console.log("[create-virtual-account] fetching missing user metadata from profiles table", {
+        hasPhone: Boolean(phone),
+        hasFirstName: Boolean(firstName),
+        hasLastName: Boolean(lastName),
+      });
+      const { data: dbProfile, error: dbError } = await supabase
+        .from("profiles")
+        .select("first_name, last_name, phone")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (dbError) {
+        console.error("[create-virtual-account] error fetching user profile:", dbError.message);
+      } else if (dbProfile) {
+        if (!phone && dbProfile.phone) phone = dbProfile.phone;
+        if (!firstName && dbProfile.first_name) firstName = dbProfile.first_name;
+        if (!lastName && dbProfile.last_name) lastName = dbProfile.last_name;
+      }
+    }
+
+    const formattedPhone = phone ? String(phone).replace(/\s+/g, "") : undefined;
+
     console.log("[create-virtual-account] payload parsed", {
       userId: user.id,
       email,
+      phone: formattedPhone,
       hasPin: typeof pin === "string" && pin.trim().length > 0,
     });
 
     const baseUrl = "https://api.paystack.co";
     const secretKey = Deno.env.get("PAYSTACK_SECRET_KEY");
-    const isProd = Deno.env.get("NODE_ENV") === "production";
+    const isProd = Deno.env.get("MODE") === "prod";
 
     if (!secretKey) {
       return new Response(
@@ -76,18 +102,34 @@ serve(async (req: Request) => {
       );
     }
 
+    if (!formattedPhone) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: "Customer phone number is required for dedicated virtual account creation on Paystack.",
+        }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     // 1. Create customer on Paystack
+    const customerPayload: Record<string, any> = {
+      email,
+      first_name: firstName,
+      last_name: `${lastName}`,
+      phone: formattedPhone,
+    };
+
     const customerRes = await fetch(`${baseUrl}/customer`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${secretKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        email,
-        first_name: firstName,
-        last_name: `${lastName}`,
-      }),
+      body: JSON.stringify(customerPayload),
     });
 
     const customerData = await customerRes.json();
@@ -113,6 +155,34 @@ serve(async (req: Request) => {
     }
 
     const customerCode = customerData.data.customer_code;
+    const paystackPhone = customerData.data.phone;
+
+    // If the customer already existed on Paystack but doesn't have a phone number,
+    // or the phone number doesn't match our local phone number, update it.
+    if (formattedPhone && (!paystackPhone || paystackPhone !== formattedPhone)) {
+      console.log("[create-virtual-account] updating customer phone on Paystack", {
+        customerCode,
+        phone: formattedPhone,
+      });
+      const updateRes = await fetch(`${baseUrl}/customer/${customerCode}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          phone: formattedPhone,
+          first_name: firstName,
+          last_name: lastName,
+        }),
+      });
+      const updateData = await updateRes.json();
+      console.log("[create-virtual-account] customer update response", {
+        ok: updateRes.ok,
+        status: updateRes.status,
+        success: updateData.status,
+      });
+    }
 
     // 2. Create dedicated account for that customer
     const dvaRes = await fetch(`${baseUrl}/dedicated_account`, {
@@ -170,6 +240,7 @@ serve(async (req: Request) => {
       account_number: string;
       bank_name: string;
       pin_hash?: string;
+      phone?: string;
     } = {
       paystack_customer_code: customerCode,
       paystack_dedicated_account: dvaData,
@@ -179,6 +250,10 @@ serve(async (req: Request) => {
 
     if (typeof pin === "string" && pin.trim()) {
       profileUpdate.pin_hash = await hashPin(pin.trim());
+    }
+
+    if (formattedPhone) {
+      profileUpdate.phone = formattedPhone;
     }
 
     const { error: profileUpdateError } = await adminSupabase

@@ -91,7 +91,7 @@ serve(async (req: Request) => {
     let { res: resolveRes, data: resolveData } = await attemptResolve(bankCode);
 
     // If in test mode and we hit the daily limit error, retry with test bank code 001
-    const isTestMode = Deno.env.get('EXPO_PUBLIC_MODE')?.toLowerCase() === 'test';
+    const isTestMode = Deno.env.get('MODE')?.toLowerCase() === 'test';
     if (
       isTestMode &&
       !resolveRes.ok &&

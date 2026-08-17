@@ -16,7 +16,13 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '@/lib/theme-context';
 
-interface PinInputProps {
+export interface PinInputRef {
+  focus: () => void;
+  blur: () => void;
+  clear: () => void;
+}
+
+export interface PinInputProps {
   value: string;
   onChange: (pin: string) => void;
   onComplete?: (pin: string) => void;
@@ -24,6 +30,7 @@ interface PinInputProps {
   error?: boolean;
   autoFocus?: boolean;
   editable?: boolean;
+  inputRef?: React.RefObject<PinInputRef | null> | React.MutableRefObject<PinInputRef | null>;
 }
 
 export default function PinInput({
@@ -34,11 +41,22 @@ export default function PinInput({
   error = false,
   autoFocus = false,
   editable = true,
+  inputRef,
 }: PinInputProps) {
   const { colors } = useTheme();
-  const inputRef = useRef<TextInput>(null);
+  const textInputRef = useRef<TextInput>(null);
   const shakeX = useSharedValue(0);
   const prevLengthRef = useRef(value.length);
+
+  useEffect(() => {
+    if (inputRef) {
+      (inputRef as any).current = {
+        focus: () => textInputRef.current?.focus(),
+        blur: () => textInputRef.current?.blur(),
+        clear: () => onChange(''),
+      };
+    }
+  }, [inputRef, onChange]);
 
   // Shake animation on error
   useEffect(() => {
@@ -76,14 +94,14 @@ export default function PinInput({
   };
 
   const focusInput = () => {
-    inputRef.current?.focus();
+    textInputRef.current?.focus();
   };
 
   return (
     <View>
       {/* Hidden TextInput */}
       <TextInput
-        ref={inputRef}
+        ref={textInputRef}
         value={value}
         onChangeText={handleTextChange}
         keyboardType="number-pad"
@@ -135,6 +153,8 @@ export default function PinInput({
   );
 }
 
+export { PinInput };
+
 const styles = StyleSheet.create({
   hiddenInput: {
     position: 'absolute',
@@ -145,19 +165,19 @@ const styles = StyleSheet.create({
   dotsRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 12,
+    gap: 10,
   },
   dotContainer: {
-    width: 48,
-    height: 56,
-    borderRadius: 14,
+    width: 44,
+    height: 52,
+    borderRadius: 12,
     borderWidth: 1.5,
     justifyContent: 'center',
     alignItems: 'center',
   },
   filledDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
   },
 });

@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { BiometricIcon } from "@/components/ui/biometric-icon";
 import PinInput from "@/components/ui/pin-input";
+import { verifyPin } from "@/lib/pin";
 import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -135,7 +136,7 @@ export default function SettingsScreen() {
 
   const handleSaveNewPin = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (profile?.pin_hash && currentPinValue !== profile.pin_hash) {
+    if (profile?.pin_hash && !verifyPin(currentPinValue, profile.pin_hash)) {
       toast.error("Invalid Current PIN", "The current PIN you entered is incorrect.");
       return;
     }

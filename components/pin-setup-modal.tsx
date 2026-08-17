@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BiometricIcon } from '@/components/ui/biometric-icon';
 import PinInput from '@/components/ui/pin-input';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/lib/auth-context';
@@ -22,17 +21,24 @@ export default function PinSetupModal() {
   const toast = useToast();
   const insets = useSafeAreaInsets();
 
+  const [pinStage, setPinStage] = useState<'create' | 'confirm'>('create');
   const [pinValue, setPinValue] = useState('');
+  const [confirmPinValue, setConfirmPinValue] = useState('');
+  const [pinError, setPinError] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const sheetRef = useRef<BottomSheetModal>(null);
-  const snapPoints = useMemo(() => ['55%'], []);
+  const snapPoints = useMemo(() => ['58%'], []);
 
   const isPinMissing = Boolean(user && !authLoading && profile && !profile.pin_hash);
 
   // Auto-present when PIN is missing
   useEffect(() => {
     if (isPinMissing) {
+      setPinStage('create');
+      setPinValue('');
+      setConfirmPinValue('');
+      setPinError(false);
       sheetRef.current?.present();
     }
   }, [isPinMissing]);
@@ -70,21 +76,48 @@ export default function PinSetupModal() {
     }
   }, [isDvaMissing, user, isProvisioningDva]);
 
-  const handlePinComplete = async (finalPin: string) => {
+  const handleCreateComplete = (enteredPin: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPinValue(enteredPin);
+    setPinStage('confirm');
+  };
+
+  const handleConfirmComplete = async (enteredConfirmPin: string) => {
+    if (enteredConfirmPin !== pinValue) {
+      setPinError(true);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      toast.error('PIN Mismatch', 'The confirmation PIN does not match. Please try again.');
+      setConfirmPinValue('');
+      setTimeout(() => setPinError(false), 600);
+      return;
+    }
+
     setIsSubmitting(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const { error } = await updatePin(finalPin);
+    const { error } = await updatePin(enteredConfirmPin);
     setIsSubmitting(false);
 
     if (error) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       toast.error('PIN Setup Failed', error.message || 'Could not save your PIN.');
+      setPinStage('create');
       setPinValue('');
+      setConfirmPinValue('');
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       toast.success('PIN Created!', 'Your 6-digit transaction PIN has been saved.');
+      setPinStage('create');
+      setPinValue('');
+      setConfirmPinValue('');
       sheetRef.current?.dismiss();
     }
+  };
+
+  const handleBackToCreate = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPinStage('create');
+    setConfirmPinValue('');
+    setPinError(false);
   };
 
   const renderBackdrop = useCallback(
@@ -111,18 +144,51 @@ export default function PinSetupModal() {
           <Ionicons name="shield-checkmark" size={32} color={colors.primary} />
         </View>
 
-        <Text style={[styles.title, { color: colors.textPrimary }]}>Create Transaction PIN</Text>
+        {/* Step Badge */}
+        <View style={[styles.stepBadge, { backgroundColor: colors.primaryMuted }]}>
+          <Text style={[styles.stepBadgeText, { color: colors.primary }]}>
+            {pinStage === 'create' ? 'Step 1 of 2' : 'Step 2 of 2'}
+          </Text>
+        </View>
+
+        <Text style={[styles.title, { color: colors.textPrimary }]}>
+          {pinStage === 'create' ? 'Create Transaction PIN' : 'Confirm Transaction PIN'}
+        </Text>
         <Text style={[styles.description, { color: colors.textSecondary }]}>
-          Set a secure 6-digit PIN to authorize bank transfers and sensitive account actions.
+          {pinStage === 'create'
+            ? 'Set a secure 6-digit PIN to authorize bank transfers and sensitive account actions.'
+            : 'Re-enter your 6-digit PIN to confirm.'}
         </Text>
 
-        <PinInput
-          value={pinValue}
-          onChange={setPinValue}
-          onComplete={handlePinComplete}
-          autoFocus
-          editable={!isSubmitting}
-        />
+        {pinStage === 'create' ? (
+          <PinInput
+            key="create-pin-input"
+            value={pinValue}
+            onChange={setPinValue}
+            onComplete={handleCreateComplete}
+            autoFocus
+            editable={!isSubmitting}
+          />
+        ) : (
+          <View style={styles.confirmWrap}>
+            <PinInput
+              key="confirm-pin-input"
+              value={confirmPinValue}
+              onChange={setConfirmPinValue}
+              onComplete={handleConfirmComplete}
+              error={pinError}
+              autoFocus
+              editable={!isSubmitting}
+            />
+            <Pressable
+              onPress={handleBackToCreate}
+              style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.7 }]}
+            >
+              <Ionicons name="arrow-back" size={14} color={colors.primary} />
+              <Text style={[styles.backBtnText, { color: colors.primary }]}>Change original PIN</Text>
+            </Pressable>
+          </View>
+        )}
 
         {isSubmitting && (
           <View style={styles.loadingRow}>
@@ -144,15 +210,24 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 24,
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   iconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 4,
+  },
+  stepBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+  },
+  stepBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
   title: {
     fontSize: 20,
@@ -163,7 +238,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 18,
-    marginBottom: 8,
+    marginBottom: 4,
+  },
+  confirmWrap: {
+    alignItems: 'center',
+    gap: 12,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  backBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   loadingRow: {
     flexDirection: 'row',
@@ -178,7 +268,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginTop: 8,
+    marginTop: 6,
   },
   footerText: {
     fontSize: 12,

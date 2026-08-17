@@ -24,6 +24,7 @@ import {
 } from '@/lib/biometrics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { calculateTransferFeeBreakdown } from '@/lib/fee';
+import { verifyPin } from '@/lib/pin';
 
 interface TransferVerificationModalProps {
   visible: boolean;
@@ -139,7 +140,7 @@ export default function TransferVerificationModal({
     }
     setIsVerifying(true);
     if (profile?.pin_hash) {
-      if (enteredPin === profile.pin_hash) {
+      if (verifyPin(enteredPin, profile.pin_hash)) {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setIsVerifying(false);
         onVerified();

@@ -2,6 +2,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
 import AppLogo from "@/components/ui/app-logo";
 import PinInput from "@/components/ui/pin-input";
+import { verifyPin } from "@/lib/pin";
 import {
   authenticateWithBiometrics,
   checkBiometricSupport,
@@ -208,7 +209,7 @@ export default function SignInScreen() {
 
   const handlePinComplete = (enteredPin: string) => {
     const correctPin = profile?.pin_hash;
-    if (!correctPin || enteredPin === correctPin) {
+    if (!correctPin || verifyPin(enteredPin, correctPin)) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setUnlocked(true);
       toast.success("Unlocked", "Identity verified.");

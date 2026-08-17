@@ -1,6 +1,6 @@
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
-import PinInput from "@/components/ui/pin-input";
+import PinInput, { PinInputRef } from "@/components/ui/pin-input";
 import {
   authenticateWithBiometrics,
   checkBiometricSupport,
@@ -57,6 +57,8 @@ export default function SignUpScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [pinValue, setPinValue] = useState("");
+  const [confirmPinValue, setConfirmPinValue] = useState("");
+  const [pinError, setPinError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   // Refs for form chaining
@@ -64,6 +66,7 @@ export default function SignUpScreen() {
   const emailRef = useRef<TextInput>(null);
   const phoneRef = useRef<TextInput>(null);
   const confirmPwRef = useRef<TextInput>(null);
+  const confirmPinRef = useRef<PinInputRef>(null);
 
   // Button animation
   const btnScale = useSharedValue(1);
@@ -100,7 +103,17 @@ export default function SignUpScreen() {
       setStep(2);
     } else {
       if (pinValue.length < 6) {
-        toast.warning("PIN Required", "Please complete your 6-digit transaction PIN.");
+        toast.warning("PIN Required", "Please enter your 6-digit transaction PIN.");
+        return;
+      }
+      if (confirmPinValue.length < 6) {
+        toast.warning("Confirm PIN Required", "Please confirm your 6-digit transaction PIN.");
+        return;
+      }
+      if (pinValue !== confirmPinValue) {
+        setPinError(true);
+        setTimeout(() => setPinError(false), 600);
+        toast.error("PIN Mismatch", "The PINs you entered do not match. Please try again.");
         return;
       }
 
@@ -266,7 +279,14 @@ export default function SignUpScreen() {
           )}
           {step === 2 && (
             <Animated.View entering={SlideInRight.duration(300)} key="step-2">
-              <PinStep pinValue={pinValue} setPinValue={setPinValue} />
+              <PinStep
+                pinValue={pinValue}
+                setPinValue={setPinValue}
+                confirmPinValue={confirmPinValue}
+                setConfirmPinValue={setConfirmPinValue}
+                pinError={pinError}
+                confirmPinRef={confirmPinRef}
+              />
             </Animated.View>
           )}
 
@@ -487,7 +507,21 @@ function SecurityStep({
   );
 }
 
-function PinStep({ pinValue, setPinValue }: { pinValue: string; setPinValue: (v: string) => void }) {
+function PinStep({
+  pinValue,
+  setPinValue,
+  confirmPinValue,
+  setConfirmPinValue,
+  pinError,
+  confirmPinRef,
+}: {
+  pinValue: string;
+  setPinValue: (v: string) => void;
+  confirmPinValue: string;
+  setConfirmPinValue: (v: string) => void;
+  pinError: boolean;
+  confirmPinRef: React.RefObject<PinInputRef | null>;
+}) {
   const { colors } = useTheme();
 
   return (
@@ -496,13 +530,53 @@ function PinStep({ pinValue, setPinValue }: { pinValue: string; setPinValue: (v:
         <Ionicons name="shield-checkmark" size={28} color={colors.primary} />
       </View>
       <Text style={[stepStyles.pinDesc, { color: colors.textSecondary }]}>
-        This 6-digit PIN will be used to confirm transfers and log in quickly.
+        This 6-digit PIN will be used to authorize transfers and secure your account.
       </Text>
-      <PinInput
-        value={pinValue}
-        onChange={setPinValue}
-        autoFocus
-      />
+
+      <View style={stepStyles.pinFieldGroup}>
+        <Text style={[stepStyles.pinFieldLabel, { color: colors.textPrimary }]}>
+          Create 6-Digit PIN
+        </Text>
+        <PinInput
+          value={pinValue}
+          onChange={setPinValue}
+          onComplete={() => confirmPinRef.current?.focus()}
+          autoFocus
+        />
+      </View>
+
+      <View style={stepStyles.pinFieldGroup}>
+        <Text style={[stepStyles.pinFieldLabel, { color: colors.textPrimary }]}>
+          Confirm 6-Digit PIN
+        </Text>
+        <PinInput
+          inputRef={confirmPinRef}
+          value={confirmPinValue}
+          onChange={setConfirmPinValue}
+          error={pinError}
+        />
+      </View>
+
+      {confirmPinValue.length === 6 && (
+        <View style={stepStyles.pinMatchRow}>
+          {pinValue === confirmPinValue ? (
+            <>
+              <Ionicons name="checkmark-circle" size={15} color={colors.accentGreen} />
+              <Text style={[stepStyles.pinMatchText, { color: colors.accentGreen }]}>
+                PINs match
+              </Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="alert-circle-outline" size={15} color={colors.accentRed} />
+              <Text style={[stepStyles.pinMatchText, { color: colors.accentRed }]}>
+                PINs do not match
+              </Text>
+            </>
+          )}
+        </View>
+      )}
+
       <Text style={[stepStyles.pinHint, { color: colors.textMuted }]}>
         Your PIN is encrypted and never stored in plain text.
       </Text>
@@ -546,6 +620,7 @@ const Field = React.forwardRef<TextInput, any>(({
     </View>
   );
 });
+Field.displayName = "Field";
 
 function getStrength(pw: string) {
   let s = 0;
@@ -598,7 +673,7 @@ const stepStyles = StyleSheet.create({
   reqText: { fontSize: 13, fontWeight: "500" },
 
   // PIN
-  pinContainer: { alignItems: "center", gap: 18, marginBottom: 32 },
+  pinContainer: { alignItems: "center", gap: 18, marginBottom: 28 },
   pinIconWrap: {
     width: 60,
     height: 60,
@@ -610,8 +685,28 @@ const stepStyles = StyleSheet.create({
     fontSize: 14,
     textAlign: "center",
     lineHeight: 21,
+    paddingHorizontal: 8,
   },
-  pinHint: { fontSize: 12, textAlign: "center" },
+  pinFieldGroup: {
+    alignItems: "center",
+    gap: 8,
+    width: "100%",
+  },
+  pinFieldLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+  },
+  pinMatchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  pinMatchText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  pinHint: { fontSize: 12, textAlign: "center", marginTop: 4 },
 });
 
 const styles = StyleSheet.create({

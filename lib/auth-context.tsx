@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { hashPin } from './pin';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export interface UserProfile {
@@ -134,12 +135,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (data.user) {
       console.log('[EXPO LOG][SUPABASE] Creating profiles database row for user:', data.user.id);
+      const pinHash = meta.pin ? hashPin(meta.pin.trim()) : null;
       const profilePayload = {
         id: data.user.id,
         first_name: meta.firstName,
         last_name: meta.lastName,
         phone: meta.phone,
-        pin_hash: meta.pin ?? null,
+        pin_hash: pinHash,
         tier: 'Tier 1',
       };
 
@@ -188,10 +190,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const updatePin = async (pin: string) => {
     if (!user) return { error: new Error('User not logged in') };
 
+    const pinHash = hashPin(pin.trim());
     console.log('[EXPO LOG][SUPABASE] Updating PIN in profiles for user:', user.id);
     const { error } = await supabase
       .from('profiles')
-      .update({ pin_hash: pin })
+      .update({ pin_hash: pinHash })
       .eq('id', user.id);
 
     if (error) {

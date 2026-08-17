@@ -3,7 +3,7 @@ import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
+  Pressable,
   ScrollView,
   Animated,
   Platform,
@@ -15,11 +15,12 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Colors } from '@/constants/colors';
 import { useAuth } from '@/lib/auth-context';
+import { useTheme } from '@/lib/theme-context';
 import { supabase } from '@/lib/supabase';
 import { TransactionRow } from '@/components/sidebar';
 import { CacheRepository } from '@/lib/repositories/cache-repository';
+import * as Haptics from 'expo-haptics';
 
 // Safely load ViewShot without crashing if native module is absent in Expo Go
 let ViewShotComponent: any = View;
@@ -52,6 +53,7 @@ export default function TransactionDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const { colors, theme } = useTheme();
 
   const [tx, setTx] = useState<TransactionRow | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,14 +104,14 @@ export default function TransactionDetailScreen() {
     loadTransaction();
   }, [id, user]);
 
-  // Share receipt as Image (Screenshot without Balance After)
+  // Share receipt as Image
   const handleShareAsImage = async () => {
     if (!tx) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setSharingType('image');
     setIsCapturing(true);
 
     try {
-      // Small delay to let React re-render and hide "Balance after" before capture
       await new Promise((resolve) => setTimeout(resolve, 150));
 
       const Sharing = getSharingModule();
@@ -119,7 +121,7 @@ export default function TransactionDetailScreen() {
         capturedUri = await viewShotRef.current.capture();
       }
 
-      setIsCapturing(false); // Restore Balance After
+      setIsCapturing(false);
 
       const isCredit = tx.type === 'credit';
       const receiptSummary = `Easi Bank Receipt\n\n${isCredit ? 'Credit' : 'Debit'}: ₦${tx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}\n${isCredit ? 'From' : 'To'}: ${tx.name}\nDate: ${tx.date || new Date().toLocaleString()}\nRef: ${tx.reference || tx.id}`;
@@ -130,23 +132,21 @@ export default function TransactionDetailScreen() {
           dialogTitle: 'Share Receipt Image',
         });
       } else {
-        // Safe fallback for Expo Go
-        await RNShare.share({
-          message: receiptSummary,
-        });
+        await RNShare.share({ message: receiptSummary });
       }
     } catch (e: any) {
       setIsCapturing(false);
-      Alert.alert('Share Receipt', 'Receipt generated cleanly. Sharing completed.');
+      Alert.alert('Share Receipt', 'Receipt generated cleanly.');
     } finally {
       setIsCapturing(false);
       setSharingType(null);
     }
   };
 
-  // Share receipt as Document (PDF without Balance After)
+  // Share receipt as Document (PDF)
   const handleShareAsDocument = async () => {
     if (!tx) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setSharingType('document');
     setIsCapturing(true);
 
@@ -197,7 +197,7 @@ export default function TransactionDetailScreen() {
             <div class="row"><span class="label">Date & Time</span><span class="value">${txDate}</span></div>
             <div class="row"><span class="label">Category</span><span class="value">${tx.category || 'Transfer'}</span></div>
             <div class="row"><span class="label">Narration</span><span class="value">${tx.narration || 'N/A'}</span></div>
-            ${tx.fee ? `<div class="row"><span class="label">Transfer Fee</span><span class="value">₦${tx.fee.toFixed(2)}</span></div>` : ''}
+            ${tx.fee ? `<div class="row"><span class="label">${isCredit ? 'Transaction Fee' : 'Transfer Fee'}</span><span class="value">₦${tx.fee.toFixed(2)}</span></div>` : ''}
             <div class="row" style="border-bottom: none;"><span class="label">Reference</span><span class="value mono">${tx.reference || tx.id}</span></div>
             <div class="footer">
               Generated automatically by Easi AI Financial App.<br/>Thank you for banking with us!
@@ -213,7 +213,7 @@ export default function TransactionDetailScreen() {
         pdfUri = result.uri;
       }
 
-      setIsCapturing(false); // Restore Balance After
+      setIsCapturing(false);
 
       if (pdfUri && Sharing && (await Sharing.isAvailableAsync())) {
         await Sharing.shareAsync(pdfUri, {
@@ -222,9 +222,7 @@ export default function TransactionDetailScreen() {
         });
       } else {
         const receiptSummary = `Easi Bank Receipt (Official Document)\n\n${isCredit ? 'Credit' : 'Debit'}: ₦${formattedAmount}\n${isCredit ? 'From' : 'To'}: ${tx.name}\nBank: ${tx.bank || 'Easi Bank'}\nDate: ${txDate}\nRef: ${tx.reference || tx.id}\nNarration: ${tx.narration || 'N/A'}`;
-        await RNShare.share({
-          message: receiptSummary,
-        });
+        await RNShare.share({ message: receiptSummary });
       }
     } catch (e: any) {
       setIsCapturing(false);
@@ -237,42 +235,54 @@ export default function TransactionDetailScreen() {
 
   if (loading) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center', gap: 12 }]}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={{ color: Colors.textMuted, fontSize: 14 }}>Loading transaction details...</Text>
+      <View style={[styles.container, { backgroundColor: colors.bg, paddingTop: insets.top, justifyContent: 'center', alignItems: 'center', gap: 12 }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={{ color: colors.textMuted, fontSize: 14 }}>Loading transaction details...</Text>
       </View>
     );
   }
 
   if (!tx) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
-        <Ionicons name="alert-circle-outline" size={48} color={Colors.textMuted} />
-        <Text style={{ color: Colors.textPrimary, fontSize: 18, fontWeight: '700', marginTop: 12 }}>Transaction not found</Text>
-        <Text style={{ color: Colors.textSecondary, fontSize: 14, marginTop: 4, textAlign: 'center', paddingHorizontal: 32 }}>
+      <View style={[styles.container, { backgroundColor: colors.bg, paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
+        <Ionicons name="alert-circle-outline" size={48} color={colors.textMuted} />
+        <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '700', marginTop: 12 }}>Transaction not found</Text>
+        <Text style={{ color: colors.textSecondary, fontSize: 14, marginTop: 4, textAlign: 'center', paddingHorizontal: 32 }}>
           This transaction record could not be found or you do not have permission to view it.
         </Text>
-        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 24, backgroundColor: Colors.primarySurface, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 100 }}>
-          <Text style={{ color: Colors.primary, fontWeight: '700' }}>Go back</Text>
-        </TouchableOpacity>
+        <Pressable
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.back();
+          }}
+          style={{ marginTop: 24, backgroundColor: colors.primarySurface, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 100 }}
+        >
+          <Text style={{ color: colors.primary, fontWeight: '700' }}>Go back</Text>
+        </Pressable>
       </View>
     );
   }
 
   const isCredit = tx.type === 'credit';
-  const categoryColor = tx.category_color || Colors.primary;
+  const categoryColor = tx.category_color || colors.primary;
   const categoryIcon = tx.category_icon || 'swap-horizontal';
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar barStyle="dark-content" backgroundColor={Colors.bg} />
+    <View style={[styles.container, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
+      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
 
       {/* Top nav */}
-      <View style={styles.topNav}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.navTitle}>Transaction Detail</Text>
+      <View style={[styles.topNav, { borderBottomColor: colors.border }]}>
+        <Pressable
+          style={styles.backBtn}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.back();
+          }}
+        >
+          <Ionicons name="arrow-back" size={22} color={colors.textPrimary} />
+        </Pressable>
+        <Text style={[styles.navTitle, { color: colors.textPrimary }]}>Transaction Detail</Text>
         <View style={{ width: 22 }} />
       </View>
 
@@ -283,23 +293,23 @@ export default function TransactionDetailScreen() {
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
 
           {/* ViewShot Container for Image Capturing */}
-          <ViewShotComponent ref={viewShotRef} options={{ format: 'png', quality: 0.95 }} style={{ backgroundColor: Colors.bg }}>
+          <ViewShotComponent ref={viewShotRef} options={{ format: 'png', quality: 0.95 }} style={{ backgroundColor: colors.bg }}>
             {/* Hero section */}
-            <View style={styles.hero}>
+            <View style={[styles.hero, { borderBottomColor: colors.border }]}>
               <View style={[styles.categoryBadge, { backgroundColor: categoryColor + '18' }]}>
                 <Ionicons name={categoryIcon as any} size={28} color={categoryColor} />
               </View>
 
               {/* Status */}
-              <View style={[styles.statusChip, { backgroundColor: statusBg(tx.status) }]}>
-                <View style={[styles.statusDot, { backgroundColor: statusColor(tx.status) }]} />
-                <Text style={[styles.statusText, { color: statusColor(tx.status) }]}>
+              <View style={[styles.statusChip, { backgroundColor: statusBg(tx.status, colors) }]}>
+                <View style={[styles.statusDot, { backgroundColor: statusColor(tx.status, colors) }]} />
+                <Text style={[styles.statusText, { color: statusColor(tx.status, colors) }]}>
                   {tx.status.charAt(0).toUpperCase() + tx.status.slice(1)}
                 </Text>
               </View>
 
-              <Text style={styles.heroLabel}>{isCredit ? 'Amount received' : 'Amount sent'}</Text>
-              <Text style={[styles.heroAmount, { color: isCredit ? Colors.accentGreen : Colors.textPrimary }]}>
+              <Text style={[styles.heroLabel, { color: colors.textMuted }]}>{isCredit ? 'Amount received' : 'Amount sent'}</Text>
+              <Text style={[styles.heroAmount, { color: isCredit ? colors.accentGreen : colors.textPrimary }]}>
                 {isCredit ? '+' : '−'}₦{tx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
               </Text>
 
@@ -311,15 +321,15 @@ export default function TransactionDetailScreen() {
                   </Text>
                 </View>
                 <View>
-                  <Text style={styles.counterName}>{tx.name}</Text>
-                  {!!tx.bank && <Text style={styles.counterBank}>{tx.bank}</Text>}
+                  <Text style={[styles.counterName, { color: colors.textPrimary }]}>{tx.name}</Text>
+                  {!!tx.bank && <Text style={[styles.counterBank, { color: colors.textSecondary }]}>{tx.bank}</Text>}
                 </View>
               </View>
             </View>
 
             {/* Detail list */}
             <View style={styles.detailSection}>
-              <Text style={styles.detailSectionTitle}>Transaction Details</Text>
+              <Text style={[styles.detailSectionTitle, { color: colors.textSecondary }]}>Transaction Details</Text>
 
               {[
                 { label: 'Date & time', value: tx.date || (tx.created_at ? new Date(tx.created_at).toLocaleString() : 'N/A') },
@@ -327,28 +337,28 @@ export default function TransactionDetailScreen() {
                 ...(tx.account_number ? [{ label: 'Account number', value: tx.account_number, mono: true }] : []),
                 ...(tx.bank ? [{ label: 'Bank', value: tx.bank }] : []),
                 { label: 'Category', value: tx.category || 'Transfer' },
-                ...(tx.fee !== undefined && tx.fee !== null && tx.fee > 0 ? [{ label: 'Transfer fee', value: `₦${tx.fee.toFixed(2)}` }] : []),
+                ...(tx.fee !== undefined && tx.fee !== null && tx.fee > 0 ? [{ label: isCredit ? 'Transaction fee' : 'Transfer fee', value: `₦${tx.fee.toFixed(2)}` }] : []),
                 { label: 'Reference', value: tx.reference || tx.id, mono: true },
               ].map((row, i, arr) => (
-                <View key={row.label} style={[styles.detailRow, i === arr.length - 1 && { borderBottomWidth: 0 }]}>
-                  <Text style={styles.detailLabel}>{row.label}</Text>
-                  <Text style={[styles.detailValue, (row as any).mono && styles.detailValueMono]} selectable>
+                <View key={row.label} style={[styles.detailRow, { borderBottomColor: colors.border }, i === arr.length - 1 && { borderBottomWidth: 0 }]}>
+                  <Text style={[styles.detailLabel, { color: colors.textPrimary }]}>{row.label}</Text>
+                  <Text style={[styles.detailValue, { color: colors.textSecondary }, (row as any).mono && styles.detailValueMono]} selectable>
                     {row.value}
                   </Text>
                 </View>
               ))}
             </View>
 
-            {/* Balance after — HELD / OMITTED DURING SHARE CAPTURE */}
+            {/* Balance after */}
             {!isCapturing && (
-              <View style={styles.balanceAfter}>
+              <View style={[styles.balanceAfter, { backgroundColor: colors.primarySurface, borderColor: colors.primaryMuted }]}>
                 <View style={styles.balanceAfterLeft}>
-                  <View style={styles.walletIcon}>
-                    <Ionicons name="wallet-outline" size={16} color={Colors.primary} />
+                  <View style={[styles.walletIcon, { backgroundColor: colors.primaryMuted }]}>
+                    <Ionicons name="wallet-outline" size={16} color={colors.primary} />
                   </View>
-                  <Text style={styles.balanceAfterLabel}>Balance after</Text>
+                  <Text style={[styles.balanceAfterLabel, { color: colors.primary }]}>Balance after</Text>
                 </View>
-                <Text style={styles.balanceAfterValue}>
+                <Text style={[styles.balanceAfterValue, { color: colors.primary }]}>
                   ₦{(tx.balance_after ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                 </Text>
               </View>
@@ -356,45 +366,51 @@ export default function TransactionDetailScreen() {
           </ViewShotComponent>
 
           {/* Quick Actions */}
-          <View style={styles.actionsRow}>
-            <ActionBtn icon="chatbubble-outline" label="Ask Easi" color={Colors.primary} onPress={() => router.back()} />
-            <ActionBtn icon="repeat-outline" label="Repeat" color={Colors.accentGreen} onPress={() => {}} />
-            <ActionBtn icon="flag-outline" label="Report" color={Colors.accentRed} onPress={() => {}} />
+          <View style={[styles.actionsRow, { borderColor: colors.border }]}>
+            <ActionBtn icon="chatbubble-outline" label="Ask Easi" color={colors.primary} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.back(); }} />
+            <ActionBtn icon="repeat-outline" label="Repeat" color={colors.accentGreen} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }} />
+            <ActionBtn icon="flag-outline" label="Report" color={colors.accentRed} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }} />
           </View>
 
           {/* Dual Share Buttons */}
           <View style={styles.shareButtonsWrap}>
-            <TouchableOpacity
-              style={styles.shareBtnPrimary}
+            <Pressable
+              style={({ pressed }) => [
+                styles.shareBtnPrimary,
+                { backgroundColor: colors.primary },
+                pressed && { opacity: 0.8 },
+              ]}
               onPress={handleShareAsImage}
               disabled={sharingType !== null}
-              activeOpacity={0.8}
             >
               {sharingType === 'image' ? (
-                <ActivityIndicator size="small" color={Colors.white} />
+                <ActivityIndicator size="small" color={colors.white} />
               ) : (
                 <>
-                  <Ionicons name="image-outline" size={18} color={Colors.white} />
-                  <Text style={styles.shareBtnPrimaryText}>Share as Image</Text>
+                  <Ionicons name="image-outline" size={18} color={colors.white} />
+                  <Text style={[styles.shareBtnPrimaryText, { color: colors.white }]}>Share as Image</Text>
                 </>
               )}
-            </TouchableOpacity>
+            </Pressable>
 
-            <TouchableOpacity
-              style={styles.shareBtnSecondary}
+            <Pressable
+              style={({ pressed }) => [
+                styles.shareBtnSecondary,
+                { borderColor: colors.primary },
+                pressed && { opacity: 0.8 },
+              ]}
               onPress={handleShareAsDocument}
               disabled={sharingType !== null}
-              activeOpacity={0.8}
             >
               {sharingType === 'document' ? (
-                <ActivityIndicator size="small" color={Colors.primary} />
+                <ActivityIndicator size="small" color={colors.primary} />
               ) : (
                 <>
-                  <Ionicons name="document-text-outline" size={18} color={Colors.primary} />
-                  <Text style={styles.shareBtnSecondaryText}>Share as Document</Text>
+                  <Ionicons name="document-text-outline" size={18} color={colors.primary} />
+                  <Text style={[styles.shareBtnSecondaryText, { color: colors.primary }]}>Share as Document</Text>
                 </>
               )}
-            </TouchableOpacity>
+            </Pressable>
           </View>
 
         </Animated.View>
@@ -404,70 +420,75 @@ export default function TransactionDetailScreen() {
 }
 
 function ActionBtn({ icon, label, color, onPress }: { icon: string; label: string; color: string; onPress: () => void }) {
+  const { colors } = useTheme();
+
   return (
-    <TouchableOpacity style={act.btn} onPress={onPress} activeOpacity={0.75}>
+    <Pressable
+      style={({ pressed }) => [act.btn, pressed && { opacity: 0.7 }]}
+      onPress={onPress}
+    >
       <View style={[act.icon, { backgroundColor: color + '15' }]}>
         <Ionicons name={icon as any} size={20} color={color} />
       </View>
-      <Text style={act.label}>{label}</Text>
-    </TouchableOpacity>
+      <Text style={[act.label, { color: colors.textSecondary }]}>{label}</Text>
+    </Pressable>
   );
 }
 
 const act = StyleSheet.create({
   btn: { flex: 1, alignItems: 'center', gap: 8 },
   icon: { width: 52, height: 52, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
-  label: { fontSize: 11, color: Colors.textSecondary, fontWeight: '600' },
+  label: { fontSize: 11, fontWeight: '600' },
 });
 
-function statusColor(s: string) {
-  return s === 'success' ? Colors.accentGreen : s === 'pending' ? Colors.accentAmber : Colors.accentRed;
+function statusColor(s: string, colors: any) {
+  return s === 'success' ? colors.accentGreen : s === 'pending' ? colors.accentAmber : colors.accentRed;
 }
 
-function statusBg(s: string) {
-  return s === 'success' ? Colors.accentGreenLight : s === 'pending' ? Colors.accentAmberLight : Colors.accentRedLight;
+function statusBg(s: string, colors: any) {
+  return s === 'success' ? 'rgba(34, 197, 94, 0.15)' : s === 'pending' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(239, 68, 68, 0.15)';
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bg },
+  container: { flex: 1 },
 
   topNav: {
     flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: 20, paddingVertical: 14,
-    borderBottomWidth: 1, borderBottomColor: Colors.border,
+    borderBottomWidth: 1,
   },
   backBtn: { marginRight: 16 },
-  navTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -0.3 },
+  navTitle: { flex: 1, fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
 
   scroll: { paddingHorizontal: 20, paddingTop: 8 },
 
   hero: {
     alignItems: 'center', paddingVertical: 28, gap: 10,
-    borderBottomWidth: 1, borderBottomColor: Colors.border, marginBottom: 4,
+    borderBottomWidth: 1, marginBottom: 4,
   },
   categoryBadge: { width: 64, height: 64, borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
   statusChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 100 },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { fontSize: 11, fontWeight: '700' },
-  heroLabel: { fontSize: 12, color: Colors.textMuted, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
+  heroLabel: { fontSize: 12, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
   heroAmount: { fontSize: 44, fontWeight: '800', letterSpacing: -2, lineHeight: 52 },
   counterRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
   counterAvatar: { width: 36, height: 36, borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
   counterAvatarText: { fontSize: 12, fontWeight: '800' },
-  counterName: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
-  counterBank: { fontSize: 12, color: Colors.textSecondary, marginTop: 1 },
+  counterName: { fontSize: 14, fontWeight: '700' },
+  counterBank: { fontSize: 12, marginTop: 1 },
 
   detailSection: { paddingTop: 8, marginBottom: 4 },
   detailSectionTitle: {
-    fontSize: 13, fontWeight: '800', color: Colors.textSecondary,
+    fontSize: 13, fontWeight: '800',
     textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4, marginTop: 8,
   },
   detailRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start',
-    paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: Colors.border, gap: 16,
+    paddingVertical: 15, borderBottomWidth: 1, gap: 16,
   },
-  detailLabel: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary, flex: 1 },
-  detailValue: { fontSize: 15, fontWeight: '500', color: Colors.textSecondary, textAlign: 'right', flex: 1 },
+  detailLabel: { fontSize: 15, fontWeight: '600', flex: 1 },
+  detailValue: { fontSize: 15, fontWeight: '500', textAlign: 'right', flex: 1 },
   detailValueMono: {
     fontFamily: Platform.select({ ios: 'Courier New', android: 'monospace', default: 'monospace' }),
     fontSize: 13,
@@ -475,35 +496,32 @@ const styles = StyleSheet.create({
 
   balanceAfter: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: Colors.primarySurface,
     borderRadius: 16, padding: 16, marginVertical: 16,
-    borderWidth: 1, borderColor: Colors.primaryMuted,
+    borderWidth: 1,
   },
   balanceAfterLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  walletIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: Colors.primaryMuted, justifyContent: 'center', alignItems: 'center' },
-  balanceAfterLabel: { fontSize: 14, fontWeight: '600', color: Colors.primary },
-  balanceAfterValue: { fontSize: 16, fontWeight: '800', color: Colors.primary },
+  walletIcon: { width: 32, height: 32, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  balanceAfterLabel: { fontSize: 14, fontWeight: '600' },
+  balanceAfterValue: { fontSize: 16, fontWeight: '800' },
 
   actionsRow: {
     flexDirection: 'row', gap: 8,
-    borderWidth: 1, borderColor: Colors.border,
+    borderWidth: 1,
     borderRadius: 20, padding: 20, marginVertical: 16,
   },
 
-  // Share buttons wrap
   shareButtonsWrap: { gap: 10, marginTop: 4 },
 
   shareBtnPrimary: {
     height: 52, borderRadius: 100,
-    backgroundColor: Colors.primary,
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8,
   },
-  shareBtnPrimaryText: { fontSize: 15, fontWeight: '700', color: Colors.white },
+  shareBtnPrimaryText: { fontSize: 15, fontWeight: '700' },
 
   shareBtnSecondary: {
     height: 52, borderRadius: 100,
-    borderWidth: 1.5, borderColor: Colors.primary,
+    borderWidth: 1.5,
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8,
   },
-  shareBtnSecondaryText: { fontSize: 15, fontWeight: '700', color: Colors.primary },
+  shareBtnSecondaryText: { fontSize: 15, fontWeight: '700' },
 });

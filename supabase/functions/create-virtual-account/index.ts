@@ -193,7 +193,7 @@ serve(async (req: Request) => {
       },
       body: JSON.stringify({
         customer: customerCode,
-        preferred_bank: isProd ? "titan-paystack" : "test-bank",
+        preferred_bank: isProd ? "wema-bank" : "test-bank",
       }),
     });
 

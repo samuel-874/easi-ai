@@ -130,7 +130,7 @@ export const DUMMY_MESSAGES: ChatMessage[] = [
     data: {
       recipient: DUMMY_CONTACTS[0],
       amount: 12000,
-      fee: 10.75,
+      fee: 15,
       status: 'pending',
     },
   },
@@ -214,7 +214,7 @@ export const DUMMY_TRANSACTIONS: Transaction[] = [
     narration: 'Transfer to Mayowa Adekunle',
     balanceAfter: 248300,
     status: 'success',
-    fee: 10.75,
+    fee: 15,
   },
   {
     id: 't2',
@@ -265,7 +265,7 @@ export const DUMMY_TRANSACTIONS: Transaction[] = [
     narration: 'Transfer to Chioma Okafor',
     balanceAfter: 192000,
     status: 'success',
-    fee: 10.75,
+    fee: 15,
   },
   {
     id: 't5',
@@ -351,7 +351,7 @@ export const DUMMY_TRANSACTIONS: Transaction[] = [
     narration: 'Transfer to Tolani Abiodun',
     balanceAfter: 234000,
     status: 'success',
-    fee: 10.75,
+    fee: 15,
   },
   {
     id: 't10',

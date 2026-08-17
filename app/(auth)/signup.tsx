@@ -1,5 +1,6 @@
-import { Colors } from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
+import PinInput from "@/components/ui/pin-input";
 import {
   authenticateWithBiometrics,
   checkBiometricSupport,
@@ -9,20 +10,29 @@ import { supabase } from "@/lib/supabase";
 import { useToast } from "@/lib/toast-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import * as Haptics from "expo-haptics";
 import React, { useRef, useState } from "react";
 import {
   Alert,
-  Animated,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  FadeIn,
+  SlideInRight,
+  SlideOutLeft,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const STEPS = [
@@ -35,6 +45,7 @@ export default function SignUpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { signUp, refreshProfile } = useAuth();
+  const { colors, theme } = useTheme();
   const toast = useToast();
 
   const [step, setStep] = useState(0);
@@ -45,45 +56,41 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [pin, setPin] = useState(["", "", "", "", "", ""]);
+  const [pinValue, setPinValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const pinRefs = useRef<(TextInput | null)[]>([]);
-  const btnScale = useRef(new Animated.Value(1)).current;
 
-  const pressIn = () =>
-    Animated.spring(btnScale, {
-      toValue: 0.97,
-      useNativeDriver: true,
-      speed: 30,
-    }).start();
-  const pressOut = () =>
-    Animated.spring(btnScale, {
-      toValue: 1,
-      useNativeDriver: true,
-      speed: 30,
-    }).start();
+  // Refs for form chaining
+  const lastNameRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
+  const phoneRef = useRef<TextInput>(null);
+  const confirmPwRef = useRef<TextInput>(null);
+
+  // Button animation
+  const btnScale = useSharedValue(1);
+  const btnAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: btnScale.value }],
+  }));
+
+  const pressIn = () => {
+    btnScale.value = withSpring(0.97, { damping: 15, stiffness: 300 });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+  const pressOut = () => {
+    btnScale.value = withSpring(1, { damping: 15, stiffness: 300 });
+  };
 
   const handleNext = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
     if (step === 0) {
-      if (
-        !firstName.trim() ||
-        !lastName.trim() ||
-        !email.trim() ||
-        !phone.trim()
-      ) {
-        toast.warning(
-          "Details Required",
-          "Please fill in all personal details.",
-        );
+      if (!firstName.trim() || !lastName.trim() || !email.trim() || !phone.trim()) {
+        toast.warning("Details Required", "Please fill in all personal details.");
         return;
       }
       setStep(1);
     } else if (step === 1) {
       if (password.length < 8) {
-        toast.warning(
-          "Weak Password",
-          "Password must be at least 8 characters long.",
-        );
+        toast.warning("Weak Password", "Password must be at least 8 characters long.");
         return;
       }
       if (password !== confirmPassword) {
@@ -92,13 +99,8 @@ export default function SignUpScreen() {
       }
       setStep(2);
     } else {
-      // Step 2: Finish Signup
-      const pinStr = pin.join("");
-      if (pinStr.length < 6) {
-        toast.warning(
-          "PIN Required",
-          "Please complete your 6-digit transaction PIN.",
-        );
+      if (pinValue.length < 6) {
+        toast.warning("PIN Required", "Please complete your 6-digit transaction PIN.");
         return;
       }
 
@@ -107,25 +109,19 @@ export default function SignUpScreen() {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         phone: phone.trim(),
-        pin: pinStr,
+        pin: pinValue,
       });
 
       if (error) {
         setIsLoading(false);
-        toast.error(
-          "Sign Up Failed",
-          error.message || "Could not create account",
-        );
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        toast.error("Sign Up Failed", error.message || "Could not create account");
         return;
       }
 
-      // Show success toast!
-      toast.success(
-        "Account Created Successfully",
-        "Welcome to Easi! Your virtual bank details are being set up.",
-      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      toast.success("Account Created Successfully", "Welcome to Easi! Your virtual bank details are being set up.");
 
-      // Try triggering virtual account creation Edge Function
       try {
         const sessionToken =
           session?.access_token ??
@@ -136,7 +132,7 @@ export default function SignUpScreen() {
             firstName: firstName.trim(),
             lastName: lastName.trim(),
             phone: phone.trim(),
-            pin: pinStr,
+            pin: pinValue,
           },
           headers: sessionToken
             ? { Authorization: `Bearer ${sessionToken}` }
@@ -147,10 +143,8 @@ export default function SignUpScreen() {
       }
 
       await refreshProfile();
-
       setIsLoading(false);
 
-      // Check Biometrics Prompt
       const { supported, enrolled, type } = await checkBiometricSupport();
       if (supported && enrolled) {
         Alert.alert(
@@ -165,15 +159,10 @@ export default function SignUpScreen() {
             {
               text: "Enable",
               onPress: async () => {
-                const ok = await authenticateWithBiometrics(
-                  `Verify to enable ${type}`,
-                );
+                const ok = await authenticateWithBiometrics(`Verify to enable ${type}`);
                 if (ok) {
                   await saveBiometricCredentials(email.trim(), password.trim());
-                  toast.success(
-                    `${type} Enabled`,
-                    `You can now log in using ${type}.`,
-                  );
+                  toast.success(`${type} Enabled`, `You can now log in using ${type}.`);
                 }
                 router.replace("/(app)/chat");
               },
@@ -186,103 +175,112 @@ export default function SignUpScreen() {
     }
   };
 
-  const handlePinInput = (val: string, idx: number) => {
-    const p = [...pin];
-    p[idx] = val;
-    setPin(p);
-    if (val && idx < 5) pinRefs.current[idx + 1]?.focus();
+  const handleBack = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (step > 0) {
+      setStep(step - 1);
+    } else {
+      router.back();
+    }
   };
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar barStyle="dark-content" backgroundColor={Colors.bg} />
+    <View style={[styles.container, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
+      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         {/* Top nav */}
-        <View style={styles.topNav}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => (step > 0 ? setStep(step - 1) : router.back())}
+        <View style={[styles.topNav, { borderBottomColor: colors.border }]}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.backBtn,
+              { backgroundColor: colors.bgSurface },
+              pressed && { opacity: 0.7 },
+            ]}
+            onPress={handleBack}
           >
-            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
-          </TouchableOpacity>
+            <Ionicons name="arrow-back" size={22} color={colors.textPrimary} />
+          </Pressable>
 
-          {/* Step pills */}
           <View style={styles.stepPills}>
             {STEPS.map((_, i) => (
               <View
                 key={i}
                 style={[
                   styles.stepPill,
-                  i <= step && styles.stepPillActive,
-                  i < step && styles.stepPillDone,
+                  { backgroundColor: colors.border },
+                  i <= step && { backgroundColor: colors.primaryLight },
+                  i < step && { backgroundColor: colors.primary },
                 ]}
               />
             ))}
           </View>
 
-          <Text style={styles.stepCount}>
+          <Text style={[styles.stepCount, { color: colors.textSecondary }]}>
             {step + 1}/{STEPS.length}
           </Text>
         </View>
 
         <ScrollView
-          contentContainerStyle={[
-            styles.scroll,
-            { paddingBottom: insets.bottom + 32 },
-          ]}
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {/* Heading */}
           <View style={styles.heading}>
-            <Text style={styles.headingLabel}>{STEPS[step].subtitle}</Text>
-            <Text style={styles.headingTitle}>{STEPS[step].label}</Text>
+            <Text style={[styles.headingLabel, { color: colors.textMuted }]}>{STEPS[step].subtitle}</Text>
+            <Text style={[styles.headingTitle, { color: colors.textPrimary }]}>{STEPS[step].label}</Text>
           </View>
 
-          {/* Steps */}
+          {/* Steps with animation */}
           {step === 0 && (
-            <PersonalStep
-              firstName={firstName}
-              setFirstName={setFirstName}
-              lastName={lastName}
-              setLastName={setLastName}
-              email={email}
-              setEmail={setEmail}
-              phone={phone}
-              setPhone={setPhone}
-            />
+            <Animated.View entering={FadeIn.duration(300)} key="step-0">
+              <PersonalStep
+                firstName={firstName}
+                setFirstName={setFirstName}
+                lastName={lastName}
+                setLastName={setLastName}
+                email={email}
+                setEmail={setEmail}
+                phone={phone}
+                setPhone={setPhone}
+                lastNameRef={lastNameRef}
+                emailRef={emailRef}
+                phoneRef={phoneRef}
+              />
+            </Animated.View>
           )}
           {step === 1 && (
-            <SecurityStep
-              password={password}
-              setPassword={setPassword}
-              confirmPassword={confirmPassword}
-              setConfirmPassword={setConfirmPassword}
-              showPw={showPw}
-              setShowPw={setShowPw}
-            />
+            <Animated.View entering={SlideInRight.duration(300)} key="step-1">
+              <SecurityStep
+                password={password}
+                setPassword={setPassword}
+                confirmPassword={confirmPassword}
+                setConfirmPassword={setConfirmPassword}
+                showPw={showPw}
+                setShowPw={setShowPw}
+                confirmPwRef={confirmPwRef}
+                onSubmit={handleNext}
+              />
+            </Animated.View>
           )}
           {step === 2 && (
-            <PinStep pin={pin} onInput={handlePinInput} pinRefs={pinRefs} />
+            <Animated.View entering={SlideInRight.duration(300)} key="step-2">
+              <PinStep pinValue={pinValue} setPinValue={setPinValue} />
+            </Animated.View>
           )}
 
           {/* CTA */}
-          <Animated.View
-            style={[styles.ctaWrap, { transform: [{ scale: btnScale }] }]}
-          >
-            <TouchableOpacity
-              style={styles.primaryBtn}
+          <Animated.View style={[styles.ctaWrap, btnAnimatedStyle]}>
+            <Pressable
+              style={[styles.primaryBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
               onPress={handleNext}
               onPressIn={pressIn}
               onPressOut={pressOut}
               disabled={isLoading}
-              activeOpacity={1}
+              android_ripple={{ color: colors.primaryLight }}
             >
-              <Text style={styles.primaryBtnText}>
+              <Text style={[styles.primaryBtnText, { color: colors.white }]}>
                 {isLoading
                   ? "Creating account…"
                   : step === STEPS.length - 1
@@ -290,17 +288,17 @@ export default function SignUpScreen() {
                     : "Continue"}
               </Text>
               {!isLoading && (
-                <Ionicons name="arrow-forward" size={18} color="#fff" />
+                <Ionicons name="arrow-forward" size={18} color={colors.white} />
               )}
-            </TouchableOpacity>
+            </Pressable>
           </Animated.View>
 
           {step === 0 && (
             <View style={styles.signinRow}>
-              <Text style={styles.signinText}>Already have an account? </Text>
-              <TouchableOpacity onPress={() => router.back()}>
-                <Text style={styles.signinLink}>Log in</Text>
-              </TouchableOpacity>
+              <Text style={[styles.signinText, { color: colors.textSecondary }]}>Already have an account? </Text>
+              <Pressable onPress={() => router.back()}>
+                <Text style={[styles.signinLink, { color: colors.primary }]}>Log in</Text>
+              </Pressable>
             </View>
           )}
         </ScrollView>
@@ -312,111 +310,136 @@ export default function SignUpScreen() {
 // ─── Step Components ──────────────────────────────────────────────────────────
 
 function PersonalStep({
-  firstName,
-  setFirstName,
-  lastName,
-  setLastName,
-  email,
-  setEmail,
-  phone,
-  setPhone,
+  firstName, setFirstName,
+  lastName, setLastName,
+  email, setEmail,
+  phone, setPhone,
+  lastNameRef, emailRef, phoneRef,
 }: any) {
+  const { colors } = useTheme();
+
   return (
-    <View style={steps.container}>
-      <View style={steps.row}>
-        <View style={steps.half}>
+    <View style={stepStyles.container}>
+      <View style={stepStyles.row}>
+        <View style={stepStyles.half}>
           <Field
             label="First name"
             value={firstName}
             onChange={setFirstName}
             placeholder="Adaeze"
+            textContentType="givenName"
+            autoComplete="given-name"
+            returnKeyType="next"
+            onSubmitEditing={() => lastNameRef?.current?.focus()}
           />
         </View>
-        <View style={steps.half}>
+        <View style={stepStyles.half}>
           <Field
+            ref={lastNameRef}
             label="Last name"
             value={lastName}
             onChange={setLastName}
             placeholder="Nwosu"
+            textContentType="familyName"
+            autoComplete="family-name"
+            returnKeyType="next"
+            onSubmitEditing={() => emailRef?.current?.focus()}
           />
         </View>
       </View>
       <Field
+        ref={emailRef}
         label="Email address"
         value={email}
         onChange={setEmail}
         placeholder="you@example.com"
         keyboardType="email-address"
+        textContentType="emailAddress"
+        autoComplete="email"
+        returnKeyType="next"
+        onSubmitEditing={() => phoneRef?.current?.focus()}
       />
       <Field
+        ref={phoneRef}
         label="Phone number"
         value={phone}
         onChange={setPhone}
         placeholder="080 123 4567"
         keyboardType="phone-pad"
+        textContentType="telephoneNumber"
+        autoComplete="tel"
+        returnKeyType="done"
       />
     </View>
   );
 }
 
 function SecurityStep({
-  password,
-  setPassword,
-  confirmPassword,
-  setConfirmPassword,
-  showPw,
-  setShowPw,
+  password, setPassword,
+  confirmPassword, setConfirmPassword,
+  showPw, setShowPw,
+  confirmPwRef, onSubmit,
 }: any) {
+  const { colors } = useTheme();
   const strength = getStrength(password);
   const strengthLabel = ["", "Weak", "Fair", "Good", "Strong"][strength] ?? "";
-  const strengthColor =
-    [
-      "",
-      Colors.accentRed,
-      Colors.accentAmber,
-      Colors.primary,
-      Colors.accentGreen,
-    ][strength] ?? Colors.border;
+  const strengthColor = [
+    "",
+    colors.accentRed,
+    colors.accentAmber,
+    colors.primary,
+    colors.accentGreen,
+  ][strength] ?? colors.border;
+
+  const [pwFocused, setPwFocused] = useState(false);
 
   return (
-    <View style={steps.container}>
+    <View style={stepStyles.container}>
       <View>
-        <View style={steps.labelRow}>
-          <Text style={steps.label}>Password</Text>
+        <View style={stepStyles.labelRow}>
+          <Text style={[stepStyles.label, { color: colors.textPrimary }]}>Password</Text>
           {password.length > 0 && (
-            <Text style={[steps.strengthLabel, { color: strengthColor }]}>
+            <Text style={[stepStyles.strengthLabel, { color: strengthColor }]}>
               {strengthLabel}
             </Text>
           )}
         </View>
-        <View style={steps.inputWrap}>
+        <View style={[
+          stepStyles.inputWrap,
+          { backgroundColor: colors.bgInput, borderColor: colors.border },
+          pwFocused && { borderColor: colors.primary, backgroundColor: colors.primarySurface },
+        ]}>
           <TextInput
-            style={[steps.input, { flex: 1 }]}
+            style={[stepStyles.input, { flex: 1, color: colors.textPrimary }]}
             value={password}
             onChangeText={setPassword}
             placeholder="Create a strong password"
-            placeholderTextColor={Colors.textMuted}
+            placeholderTextColor={colors.textMuted}
             secureTextEntry={!showPw}
             autoCapitalize="none"
+            textContentType="newPassword"
+            autoComplete="new-password"
+            returnKeyType="next"
+            onSubmitEditing={() => confirmPwRef?.current?.focus()}
+            onFocus={() => setPwFocused(true)}
+            onBlur={() => setPwFocused(false)}
           />
-          <TouchableOpacity
-            onPress={() => setShowPw(!showPw)}
-            style={{ padding: 4 }}
-          >
+          <Pressable onPress={() => setShowPw(!showPw)} style={{ padding: 4 }}>
             <Ionicons
               name={showPw ? "eye-off-outline" : "eye-outline"}
               size={18}
-              color={Colors.textMuted}
+              color={colors.textMuted}
             />
-          </TouchableOpacity>
+          </Pressable>
         </View>
         {password.length > 0 && (
-          <View style={steps.strengthBars}>
+          <View style={stepStyles.strengthBars}>
             {[0, 1, 2, 3].map((i) => (
               <View
                 key={i}
                 style={[
-                  steps.strengthBar,
+                  stepStyles.strengthBar,
+                  { backgroundColor: colors.border },
                   i < strength && { backgroundColor: strengthColor },
                 ]}
               />
@@ -425,39 +448,36 @@ function SecurityStep({
         )}
       </View>
       <Field
+        ref={confirmPwRef}
         label="Confirm password"
         value={confirmPassword}
         onChange={setConfirmPassword}
         placeholder="Repeat your password"
         secure={!showPw}
+        returnKeyType="done"
+        onSubmitEditing={onSubmit}
       />
       {confirmPassword.length > 0 && password !== confirmPassword && (
-        <View style={steps.errorRow}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={14}
-            color={Colors.accentRed}
-          />
-          <Text style={steps.errorText}>Passwords do not match</Text>
+        <View style={stepStyles.errorRow}>
+          <Ionicons name="alert-circle-outline" size={14} color={colors.accentRed} />
+          <Text style={[stepStyles.errorText, { color: colors.accentRed }]}>Passwords do not match</Text>
         </View>
       )}
 
       {/* Requirements */}
-      <View style={steps.requirements}>
+      <View style={stepStyles.requirements}>
         {[
           { label: "At least 8 characters", met: password.length >= 8 },
           { label: "One uppercase letter", met: /[A-Z]/.test(password) },
           { label: "One number", met: /\d/.test(password) },
         ].map((r) => (
-          <View key={r.label} style={steps.reqRow}>
+          <View key={r.label} style={stepStyles.reqRow}>
             <Ionicons
               name={r.met ? "checkmark-circle" : "ellipse-outline"}
               size={14}
-              color={r.met ? Colors.accentGreen : Colors.textMuted}
+              color={r.met ? colors.accentGreen : colors.textMuted}
             />
-            <Text
-              style={[steps.reqText, r.met && { color: Colors.accentGreen }]}
-            >
+            <Text style={[stepStyles.reqText, { color: r.met ? colors.accentGreen : colors.textMuted }]}>
               {r.label}
             </Text>
           </View>
@@ -467,68 +487,65 @@ function SecurityStep({
   );
 }
 
-function PinStep({ pin, onInput, pinRefs }: any) {
+function PinStep({ pinValue, setPinValue }: { pinValue: string; setPinValue: (v: string) => void }) {
+  const { colors } = useTheme();
+
   return (
-    <View style={steps.pinContainer}>
-      <View style={steps.pinIconWrap}>
-        <Ionicons name="shield-checkmark" size={28} color={Colors.primary} />
+    <View style={stepStyles.pinContainer}>
+      <View style={[stepStyles.pinIconWrap, { backgroundColor: colors.primaryMuted }]}>
+        <Ionicons name="shield-checkmark" size={28} color={colors.primary} />
       </View>
-      <Text style={steps.pinDesc}>
+      <Text style={[stepStyles.pinDesc, { color: colors.textSecondary }]}>
         This 6-digit PIN will be used to confirm transfers and log in quickly.
       </Text>
-      <View style={steps.pinRow}>
-        {pin.map((digit: string, idx: number) => (
-          <TextInput
-            key={idx}
-            ref={(r) => {
-              pinRefs.current[idx] = r;
-            }}
-            style={[steps.pinBox, digit ? steps.pinBoxFilled : null]}
-            value={digit}
-            onChangeText={(v) => onInput(v, idx)}
-            keyboardType="number-pad"
-            maxLength={1}
-            secureTextEntry
-            selectTextOnFocus
-          />
-        ))}
-      </View>
-      <Text style={steps.pinHint}>
+      <PinInput
+        value={pinValue}
+        onChange={setPinValue}
+        autoFocus
+      />
+      <Text style={[stepStyles.pinHint, { color: colors.textMuted }]}>
         Your PIN is encrypted and never stored in plain text.
       </Text>
     </View>
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  keyboardType,
-  secure,
-}: any) {
+const Field = React.forwardRef<TextInput, any>(({
+  label, value, onChange, placeholder, keyboardType, secure,
+  textContentType, autoComplete, returnKeyType, onSubmitEditing,
+}, ref) => {
+  const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
+
   return (
     <View>
-      <Text style={steps.label}>{label}</Text>
-      <View style={[steps.inputWrap, focused && steps.inputFocused]}>
+      <Text style={[stepStyles.label, { color: colors.textPrimary }]}>{label}</Text>
+      <View style={[
+        stepStyles.inputWrap,
+        { backgroundColor: colors.bgInput, borderColor: colors.border },
+        focused && { borderColor: colors.primary, backgroundColor: colors.primarySurface },
+      ]}>
         <TextInput
-          style={steps.input}
+          ref={ref}
+          style={[stepStyles.input, { color: colors.textPrimary }]}
           value={value}
           onChangeText={onChange}
           placeholder={placeholder}
-          placeholderTextColor={Colors.textMuted}
+          placeholderTextColor={colors.textMuted}
           keyboardType={keyboardType || "default"}
           secureTextEntry={!!secure}
           autoCapitalize="none"
+          textContentType={textContentType}
+          autoComplete={autoComplete}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
       </View>
     </View>
   );
-}
+});
 
 function getStrength(pw: string) {
   let s = 0;
@@ -539,14 +556,13 @@ function getStrength(pw: string) {
   return s;
 }
 
-const steps = StyleSheet.create({
+const stepStyles = StyleSheet.create({
   container: { gap: 18, marginBottom: 32 },
   row: { flexDirection: "row", gap: 12 },
   half: { flex: 1 },
   label: {
     fontSize: 13,
     fontWeight: "700",
-    color: Colors.textPrimary,
     marginBottom: 8,
   },
   labelRow: {
@@ -558,22 +574,15 @@ const steps = StyleSheet.create({
   inputWrap: {
     height: 54,
     borderRadius: 14,
-    backgroundColor: Colors.bgInput,
     borderWidth: 1.5,
-    borderColor: Colors.border,
     paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
-  },
-  inputFocused: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primarySurface,
   },
   input: {
     flex: 1,
     fontSize: 15,
     fontWeight: "500",
-    color: Colors.textPrimary,
   },
   strengthLabel: { fontSize: 12, fontWeight: "700" },
   strengthBars: { flexDirection: "row", gap: 5, marginTop: 8 },
@@ -581,13 +590,12 @@ const steps = StyleSheet.create({
     flex: 1,
     height: 4,
     borderRadius: 2,
-    backgroundColor: Colors.border,
   },
   errorRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  errorText: { fontSize: 12, color: Colors.accentRed, fontWeight: "500" },
+  errorText: { fontSize: 12, fontWeight: "500" },
   requirements: { gap: 8 },
   reqRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  reqText: { fontSize: 13, color: Colors.accentGreen, fontWeight: "500" },
+  reqText: { fontSize: 13, fontWeight: "500" },
 
   // PIN
   pinContainer: { alignItems: "center", gap: 18, marginBottom: 32 },
@@ -595,41 +603,21 @@ const steps = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 18,
-    backgroundColor: Colors.primaryMuted,
     justifyContent: "center",
     alignItems: "center",
   },
   pinDesc: {
     fontSize: 14,
-    color: Colors.textSecondary,
     textAlign: "center",
     lineHeight: 21,
   },
-  pinRow: { flexDirection: "row", gap: 10 },
-  pinBox: {
-    width: 46,
-    height: 56,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    backgroundColor: Colors.bgInput,
-    textAlign: "center",
-    fontSize: 20,
-    color: Colors.textPrimary,
-    fontWeight: "800",
-  },
-  pinBoxFilled: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primarySurface,
-  },
-  pinHint: { fontSize: 12, color: Colors.textMuted, textAlign: "center" },
+  pinHint: { fontSize: 12, textAlign: "center" },
 });
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  container: { flex: 1, backgroundColor: Colors.bg },
+  container: { flex: 1 },
 
-  // Top nav
   topNav: {
     flexDirection: "row",
     alignItems: "center",
@@ -637,13 +625,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
   },
   backBtn: {
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: Colors.bgSurface,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -652,21 +638,15 @@ const styles = StyleSheet.create({
     width: 24,
     height: 4,
     borderRadius: 2,
-    backgroundColor: Colors.border,
   },
-  stepPillActive: { backgroundColor: Colors.primaryLight },
-  stepPillDone: { backgroundColor: Colors.primary },
-  stepCount: { fontSize: 13, fontWeight: "700", color: Colors.textSecondary },
+  stepCount: { fontSize: 13, fontWeight: "700" },
 
-  // Scroll
   scroll: { paddingHorizontal: 28, paddingTop: 28, flexGrow: 1 },
 
-  // Heading
   heading: { marginBottom: 36 },
   headingLabel: {
     fontSize: 13,
     fontWeight: "600",
-    color: Colors.textMuted,
     marginBottom: 6,
     textTransform: "uppercase",
     letterSpacing: 0.6,
@@ -674,21 +654,17 @@ const styles = StyleSheet.create({
   headingTitle: {
     fontSize: 34,
     fontWeight: "800",
-    color: Colors.textPrimary,
     letterSpacing: -1,
   },
 
-  // CTA
   ctaWrap: { marginBottom: 24 },
   primaryBtn: {
     height: 58,
     borderRadius: 100,
-    backgroundColor: Colors.primary,
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
     gap: 8,
-    shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.22,
     shadowRadius: 16,
@@ -696,7 +672,6 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontSize: 16,
     fontWeight: "800",
-    color: Colors.white,
     letterSpacing: 0.2,
   },
 
@@ -705,6 +680,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  signinText: { fontSize: 14, color: Colors.textSecondary },
-  signinLink: { fontSize: 14, fontWeight: "700", color: Colors.primary },
+  signinText: { fontSize: 14 },
+  signinLink: { fontSize: 14, fontWeight: "700" },
 });

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 import { Colors } from '@/constants/colors';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
@@ -86,6 +87,15 @@ function SingleToast({
   };
 
   useEffect(() => {
+    // Subtle haptic feedback when toast shows
+    if (toast.type === 'error') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } else if (toast.type === 'success') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } else {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+
     // Entrance animation
     Animated.parallel([
       Animated.spring(translateY, {

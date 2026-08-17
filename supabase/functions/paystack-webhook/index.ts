@@ -2,6 +2,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createHmac } from "https://deno.land/std@0.177.0/node/crypto.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { calculateDepositFee } from "../_shared/fee.ts";
 
 serve(async (req: Request) => {
   try {
@@ -84,15 +85,20 @@ serve(async (req: Request) => {
         if (!profiles || profiles.length === 0) break;
 
         const profile = profiles[0];
-        const amount = data.amount / 100; // Convert from kobo
-        const newBalance = profile.balance + amount;
+        const grossAmount = data.amount / 100; // Convert from kobo to NGN
+        const fee = calculateDepositFee(grossAmount); // 1.5% fee capped at ₦340
+        const netAmount = Math.max(0, grossAmount - fee);
+        const newBalance = profile.balance + netAmount;
         const now = new Date();
 
         console.log("[paystack-webhook] crediting account", {
           profileId: profile.id,
           customerCode,
           accountNumber,
-          amount,
+          grossAmount,
+          fee,
+          netAmount,
+          newBalance,
           reference: data.reference,
         });
 
@@ -110,7 +116,8 @@ serve(async (req: Request) => {
             ? `${data.customer.first_name} ${data.customer.last_name ?? ""}`.trim()
             : "External Transfer",
           bank: data.authorization?.bank ?? "",
-          amount,
+          amount: grossAmount,
+          fee,
           category: "Transfer",
           category_icon: "arrow-down-circle",
           category_color: "#00E5A0",

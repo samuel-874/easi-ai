@@ -41,7 +41,20 @@ serve(async (req: Request) => {
     }
 
     const url = new URL(req.url);
-    const action = url.searchParams.get('action');
+    let action = url.searchParams.get('action');
+    let accountNumber = url.searchParams.get('account_number');
+    let bankCode = url.searchParams.get('bank_code');
+
+    if (req.method === 'POST') {
+      try {
+        const body = await req.json();
+        action = body.action || action;
+        accountNumber = body.accountNumber || body.account_number || accountNumber;
+        bankCode = body.bankCode || body.bank_code || bankCode;
+      } catch {
+        // ignore parse error
+      }
+    }
 
     // ── Action: Get Banks ──────────────────────────────────────────────────
     if (action === 'banks') {

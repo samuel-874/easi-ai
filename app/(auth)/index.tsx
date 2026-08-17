@@ -1,6 +1,7 @@
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
 import AppLogo from "@/components/ui/app-logo";
+import PinInput from "@/components/ui/pin-input";
 import {
   authenticateWithBiometrics,
   checkBiometricSupport,
@@ -14,19 +15,28 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { SettingsService } from "@/lib/services/settings-service";
 import { BiometricIcon } from "@/components/ui/biometric-icon";
+import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Animated,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withSequence,
+  withTiming,
+  withRepeat,
+  withDelay,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function SignInScreen() {
@@ -50,12 +60,26 @@ export default function SignInScreen() {
   const [hasSavedBiometrics, setHasSavedBiometrics] = useState(false);
   const [showPinFallback, setShowPinFallback] = useState(false);
 
-  // PIN Lock States (when user session exists but isUnlocked is false)
-  const [pinDigits, setPinDigits] = useState(["", "", "", "", "", ""]);
+  // PIN Lock States
+  const [pinValue, setPinValue] = useState("");
   const [pinError, setPinError] = useState(false);
-  const pinRefs = useRef<(TextInput | null)[]>([]);
 
-  const btnScale = useRef(new Animated.Value(1)).current;
+  // Refs for form chaining
+  const passwordRef = useRef<TextInput>(null);
+
+  // Button animation
+  const btnScale = useSharedValue(1);
+  const btnAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: btnScale.value }],
+  }));
+
+  const pressIn = () => {
+    btnScale.value = withSpring(0.97, { damping: 15, stiffness: 300 });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+  const pressOut = () => {
+    btnScale.value = withSpring(1, { damping: 15, stiffness: 300 });
+  };
 
   useEffect(() => {
     async function checkBio() {
@@ -82,35 +106,25 @@ export default function SignInScreen() {
     }
   }, [user, isUnlocked, biometricAvailable, showPinFallback]);
 
-  const pressIn = () =>
-    Animated.spring(btnScale, {
-      toValue: 0.97,
-      useNativeDriver: true,
-      speed: 30,
-    }).start();
-  const pressOut = () =>
-    Animated.spring(btnScale, {
-      toValue: 1,
-      useNativeDriver: true,
-      speed: 30,
-    }).start();
-
   const handleSignIn = async () => {
     if (!email.trim() || !password.trim()) {
       toast.warning("Input Required", "Please enter your email and password.");
       return;
     }
 
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setIsLoading(true);
     const { error } = await signIn(email.trim(), password.trim());
     setIsLoading(false);
 
     if (error) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       toast.error(
         "Sign In Failed",
         error.message || "Invalid login credentials",
       );
     } else {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       const isEnabled = await isBiometricLoginEnabled();
       if (isEnabled) {
         await saveBiometricCredentials(email.trim(), password.trim());
@@ -150,12 +164,13 @@ export default function SignInScreen() {
   };
 
   const handleBiometricSignIn = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (user) {
-      // Session lock screen mode
       const authenticated = await authenticateWithBiometrics(
         `Log in with ${biometricType}`,
       );
       if (authenticated) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setUnlocked(true);
         toast.success("Authenticated", `Unlocked via ${biometricType}.`);
         router.replace("/(app)/chat");
@@ -163,7 +178,6 @@ export default function SignInScreen() {
         setShowPinFallback(true);
       }
     } else {
-      // Sign in form mode
       const savedCreds = await loadBiometricCredentials();
       if (!savedCreds) {
         toast.warning("Biometrics Not Set Up", "Please log in with password to configure biometrics.");
@@ -178,8 +192,10 @@ export default function SignInScreen() {
         setIsLoading(false);
 
         if (error) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           toast.error("Sign In Failed", error.message || "Could not log in with saved biometrics");
         } else {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           toast.success("Welcome Back", `Logged in via ${biometricType}.`);
           await ensureVirtualAccount();
           await refreshProfile();
@@ -190,37 +206,23 @@ export default function SignInScreen() {
     }
   };
 
-  const handlePinDigitInput = (val: string, idx: number) => {
-    setPinError(false);
-    const newPin = [...pinDigits];
-    newPin[idx] = val;
-    setPinDigits(newPin);
-
-    if (val && idx < 5) {
-      pinRefs.current[idx + 1]?.focus();
-    }
-
-    const fullPin = newPin.join("");
-    if (fullPin.length === 6) {
-      verifyUnlockPin(fullPin);
-    }
-  };
-
-  const verifyUnlockPin = (enteredPin: string) => {
+  const handlePinComplete = (enteredPin: string) => {
     const correctPin = profile?.pin_hash;
     if (!correctPin || enteredPin === correctPin) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setUnlocked(true);
       toast.success("Unlocked", "Identity verified.");
       router.replace("/(app)/chat");
     } else {
       setPinError(true);
+      setPinValue("");
+      setTimeout(() => setPinError(false), 600);
       toast.error("Incorrect PIN", "The PIN entered is invalid.");
-      setPinDigits(["", "", "", "", "", ""]);
-      pinRefs.current[0]?.focus();
     }
   };
 
   const handleSignOutUser = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     await signOut();
     toast.info("Logged Out", "Signed out successfully.");
   };
@@ -258,41 +260,47 @@ export default function SignInScreen() {
 
               {/* Centered Large Biometric Button */}
               <View style={styles.biometricCenterWrap}>
-                <TouchableOpacity
-                  style={[
+                <Pressable
+                  style={({ pressed }) => [
                     styles.biometricLargeCircle,
                     {
                       backgroundColor: colors.primarySurface,
                       borderColor: colors.primary,
                       shadowColor: colors.primary,
                     },
+                    pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
                   ]}
                   onPress={handleBiometricSignIn}
-                  activeOpacity={0.85}
                 >
                   <BiometricIcon type={biometricType} size={54} color={colors.primary} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleBiometricSignIn} style={styles.biometricTapLabel}>
+                </Pressable>
+                <Pressable onPress={handleBiometricSignIn} style={styles.biometricTapLabel}>
                   <Text style={[styles.biometricTapText, { color: colors.primary }]}>Tap to scan {biometricType}</Text>
-                </TouchableOpacity>
+                </Pressable>
               </View>
 
               {/* Action buttons */}
               <View style={styles.ctaSection}>
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, { borderColor: colors.borderMedium }]}
-                  onPress={() => setShowPinFallback(true)}
-                  activeOpacity={0.7}
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    { borderColor: colors.borderMedium },
+                    pressed && { opacity: 0.7 },
+                  ]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setShowPinFallback(true);
+                  }}
                 >
                   <Text style={[styles.secondaryBtnText, { color: colors.textPrimary }]}>Use PIN instead</Text>
-                </TouchableOpacity>
+                </Pressable>
 
-                <TouchableOpacity
-                  style={styles.signOutLink}
+                <Pressable
+                  style={({ pressed }) => [styles.signOutLink, pressed && { opacity: 0.6 }]}
                   onPress={handleSignOutUser}
                 >
                   <Text style={[styles.signOutLinkText, { color: colors.primary }]}>Switch Account / Log Out</Text>
-                </TouchableOpacity>
+                </Pressable>
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
@@ -324,48 +332,39 @@ export default function SignInScreen() {
               <Text style={[styles.lockSub, { color: colors.textSecondary }]}>Enter your 6-digit PIN to unlock application access.</Text>
             </View>
 
-            {/* PIN Inputs */}
-            <View style={styles.pinRow}>
-              {pinDigits.map((digit, idx) => (
-                <TextInput
-                  key={idx}
-                  ref={(r) => {
-                    pinRefs.current[idx] = r;
-                  }}
-                  style={[
-                    styles.pinBox,
-                    { backgroundColor: colors.bgInput, borderColor: colors.border, color: colors.textPrimary },
-                    digit ? { borderColor: colors.primary, backgroundColor: colors.primarySurface } : null,
-                    pinError ? { borderColor: colors.accentRed } : null,
-                  ]}
-                  value={digit}
-                  onChangeText={(v) => handlePinDigitInput(v, idx)}
-                  keyboardType="number-pad"
-                  maxLength={1}
-                  secureTextEntry
-                  selectTextOnFocus
-                />
-              ))}
+            {/* PIN Input */}
+            <View style={styles.pinWrap}>
+              <PinInput
+                value={pinValue}
+                onChange={setPinValue}
+                onComplete={handlePinComplete}
+                error={pinError}
+                autoFocus
+              />
             </View>
 
             {/* Action buttons */}
             <View style={styles.ctaSection}>
               {biometricAvailable && (
-                <TouchableOpacity
-                  style={[styles.biometricBtn, { borderColor: colors.primary, backgroundColor: colors.primarySurface }]}
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.biometricBtn,
+                    { borderColor: colors.primary, backgroundColor: colors.primarySurface },
+                    pressed && { opacity: 0.8 },
+                  ]}
                   onPress={handleBiometricSignIn}
                 >
                   <BiometricIcon type={biometricType} size={20} color={colors.primary} />
                   <Text style={[styles.biometricText, { color: colors.primary }]}>Unlock with {biometricType}</Text>
-                </TouchableOpacity>
+                </Pressable>
               )}
 
-              <TouchableOpacity
-                style={styles.signOutLink}
+              <Pressable
+                style={({ pressed }) => [styles.signOutLink, pressed && { opacity: 0.6 }]}
                 onPress={handleSignOutUser}
               >
                 <Text style={[styles.signOutLinkText, { color: colors.primary }]}>Switch Account / Log Out</Text>
-              </TouchableOpacity>
+              </Pressable>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -422,6 +421,10 @@ export default function SignInScreen() {
                   placeholderTextColor={colors.textMuted}
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  textContentType="emailAddress"
+                  autoComplete="email"
+                  returnKeyType="next"
+                  onSubmitEditing={() => passwordRef.current?.focus()}
                   onFocus={() => setEmailFocused(true)}
                   onBlur={() => setEmailFocused(false)}
                 />
@@ -431,7 +434,7 @@ export default function SignInScreen() {
             <View style={styles.fieldGroup}>
               <View style={styles.labelRow}>
                 <Text style={[styles.fieldLabel, { color: colors.textPrimary }]}>Password</Text>
-                <TouchableOpacity
+                <Pressable
                   onPress={() =>
                     toast.info(
                       "Reset Password",
@@ -440,7 +443,7 @@ export default function SignInScreen() {
                   }
                 >
                   <Text style={[styles.forgotLink, { color: colors.primary }]}>Forgot?</Text>
-                </TouchableOpacity>
+                </Pressable>
               </View>
               <View
                 style={[
@@ -450,16 +453,21 @@ export default function SignInScreen() {
                 ]}
               >
                 <TextInput
+                  ref={passwordRef}
                   style={[styles.input, { flex: 1, color: colors.textPrimary }]}
                   value={password}
                   onChangeText={setPassword}
                   placeholder="••••••••"
                   placeholderTextColor={colors.textMuted}
                   secureTextEntry={!showPassword}
+                  textContentType="password"
+                  autoComplete="current-password"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSignIn}
                   onFocus={() => setPasswordFocused(true)}
                   onBlur={() => setPasswordFocused(false)}
                 />
-                <TouchableOpacity
+                <Pressable
                   onPress={() => setShowPassword(!showPassword)}
                   style={styles.eyeBtn}
                 >
@@ -468,40 +476,43 @@ export default function SignInScreen() {
                     size={19}
                     color={colors.textMuted}
                   />
-                </TouchableOpacity>
+                </Pressable>
               </View>
             </View>
           </View>
 
           {/* Sign in button */}
           <View style={styles.ctaSection}>
-            <Animated.View style={{ transform: [{ scale: btnScale }] }}>
-              <TouchableOpacity
+            <Animated.View style={btnAnimatedStyle}>
+              <Pressable
                 style={[styles.primaryBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
                 onPress={handleSignIn}
                 onPressIn={pressIn}
                 onPressOut={pressOut}
                 disabled={isLoading}
-                activeOpacity={1}
+                android_ripple={{ color: colors.primaryLight }}
               >
                 {isLoading ? (
                   <DotsLoader color="#fff" />
                 ) : (
                   <Text style={[styles.primaryBtnText, { color: colors.white }]}>Log in</Text>
                 )}
-              </TouchableOpacity>
+              </Pressable>
             </Animated.View>
 
             {hasSavedBiometrics && (
-              <TouchableOpacity
-                style={[styles.biometricBtn, { borderColor: colors.primary, backgroundColor: colors.primarySurface }]}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.biometricBtn,
+                  { borderColor: colors.primary, backgroundColor: colors.primarySurface },
+                  pressed && { opacity: 0.8 },
+                ]}
                 onPress={handleBiometricSignIn}
                 disabled={isLoading}
-                activeOpacity={0.8}
               >
                 <BiometricIcon type={biometricType} size={22} color={colors.primary} />
                 <Text style={[styles.biometricText, { color: colors.primary }]}>Log in with {biometricType}</Text>
-              </TouchableOpacity>
+              </Pressable>
             )}
           </View>
 
@@ -513,12 +524,19 @@ export default function SignInScreen() {
           </View>
 
           {/* Sign up */}
-          <TouchableOpacity
-            style={[styles.secondaryBtn, { borderColor: colors.primary }]}
-            onPress={() => router.push("/(auth)/signup")}
+          <Pressable
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              { borderColor: colors.primary },
+              pressed && { opacity: 0.7 },
+            ]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              router.push("/(auth)/signup");
+            }}
           >
             <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Create an account</Text>
-          </TouchableOpacity>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -526,45 +544,42 @@ export default function SignInScreen() {
 }
 
 function DotsLoader({ color }: { color: string }) {
-  const dot1 = useRef(new Animated.Value(0)).current;
-  const dot2 = useRef(new Animated.Value(0)).current;
-  const dot3 = useRef(new Animated.Value(0)).current;
+  const dot1Y = useSharedValue(0);
+  const dot2Y = useSharedValue(0);
+  const dot3Y = useSharedValue(0);
 
-  React.useEffect(() => {
-    [dot1, dot2, dot3].forEach((dot, i) => {
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(i * 130),
-          Animated.timing(dot, {
-            toValue: -5,
-            duration: 220,
-            useNativeDriver: true,
-          }),
-          Animated.timing(dot, {
-            toValue: 0,
-            duration: 220,
-            useNativeDriver: true,
-          }),
-          Animated.delay(500),
-        ]),
-      ).start();
-    });
-  }, [dot1, dot2, dot3]);
+  useEffect(() => {
+    const bounce = (sv: typeof dot1Y, delay: number) => {
+      sv.value = withDelay(
+        delay,
+        withRepeat(
+          withSequence(
+            withTiming(-5, { duration: 220 }),
+            withTiming(0, { duration: 220 }),
+            withTiming(0, { duration: 500 }),
+          ),
+          -1,
+        ),
+      );
+    };
+    bounce(dot1Y, 0);
+    bounce(dot2Y, 130);
+    bounce(dot3Y, 260);
+  }, []);
+
+  const dot1Style = useAnimatedStyle(() => ({ transform: [{ translateY: dot1Y.value }] }));
+  const dot2Style = useAnimatedStyle(() => ({ transform: [{ translateY: dot2Y.value }] }));
+  const dot3Style = useAnimatedStyle(() => ({ transform: [{ translateY: dot3Y.value }] }));
 
   return (
-    <View
-      style={{ flexDirection: "row", gap: 6, alignItems: "center", height: 20 }}
-    >
-      {[dot1, dot2, dot3].map((dot, i) => (
+    <View style={{ flexDirection: "row", gap: 6, alignItems: "center", height: 20 }}>
+      {[dot1Style, dot2Style, dot3Style].map((style, i) => (
         <Animated.View
           key={i}
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: 4,
-            backgroundColor: color,
-            transform: [{ translateY: dot }],
-          }}
+          style={[
+            { width: 7, height: 7, borderRadius: 4, backgroundColor: color },
+            style,
+          ]}
         />
       ))}
     </View>
@@ -727,20 +742,9 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     paddingHorizontal: 20,
   },
-  pinRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 10,
+  pinWrap: {
     marginBottom: 36,
-  },
-  pinBox: {
-    width: 46,
-    height: 56,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    textAlign: "center",
-    fontSize: 22,
-    fontWeight: "800",
+    paddingHorizontal: 10,
   },
   biometricCenterWrap: {
     alignItems: "center",

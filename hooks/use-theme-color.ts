@@ -5,12 +5,12 @@ export function useThemeColor(
   props: { light?: string; dark?: string },
   colorName: keyof typeof LightColors
 ) {
-  const { theme } = useTheme();
-  const colorFromProps = props[theme];
+  const { resolvedTheme } = useTheme();
+  const colorFromProps = props[resolvedTheme];
 
   if (colorFromProps) {
     return colorFromProps;
   } else {
-    return theme === 'dark' ? DarkColors[colorName] : LightColors[colorName];
+    return resolvedTheme === 'dark' ? DarkColors[colorName] : LightColors[colorName];
   }
 }

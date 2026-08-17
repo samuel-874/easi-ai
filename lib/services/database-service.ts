@@ -60,7 +60,7 @@ export class DatabaseService {
       console.error('[EXPO LOG][DATABASE] Failed reading user_version:', err);
     }
 
-    const TARGET_VERSION = 2;
+    const TARGET_VERSION = 3;
     if (currentVersion >= TARGET_VERSION) {
       console.log('[EXPO LOG][DATABASE] Schema up to date.');
       return;
@@ -127,6 +127,17 @@ export class DatabaseService {
         await db.execAsync(`
           INSERT OR IGNORE INTO settings (key, value) VALUES ('theme', 'light');
           INSERT OR IGNORE INTO settings (key, value) VALUES ('password_free_login_enabled', 'false');
+        `);
+      }
+
+      if (currentVersion < 3) {
+        console.log('[EXPO LOG][DATABASE] Applying migration v3 (banks table creation)...');
+        await db.execAsync(`
+          CREATE TABLE IF NOT EXISTS banks (
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            slug TEXT
+          );
         `);
       }
 

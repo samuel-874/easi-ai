@@ -18,6 +18,7 @@ import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { clearBiometricCredentials } from '@/lib/biometrics';
 import { CacheRepository } from '@/lib/repositories/cache-repository';
+import * as Haptics from 'expo-haptics';
 
 const { width } = Dimensions.get('window');
 const SIDEBAR_WIDTH = width * 0.84;
@@ -152,9 +153,15 @@ export default function Sidebar({
               <Text style={[styles.userName, { color: colors.textPrimary }]}>{fullName}</Text>
               <Text style={[styles.userSub, { color: colors.textSecondary }]}>{bankName} · {tier}</Text>
             </View>
-            <TouchableOpacity style={[styles.closeBtn, { backgroundColor: colors.bg, borderColor: colors.border }]} onPress={onClose}>
+            <Pressable
+              style={({ pressed }) => [styles.closeBtn, { backgroundColor: colors.bg, borderColor: colors.border }, pressed && { opacity: 0.7 }]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onClose();
+              }}
+            >
               <Ionicons name="close" size={18} color={colors.textSecondary} />
-            </TouchableOpacity>
+            </Pressable>
           </View>
 
           <View style={styles.balanceRow}>
@@ -174,11 +181,13 @@ export default function Sidebar({
         {/* Tab switcher */}
         <View style={[styles.tabBar, { backgroundColor: colors.bgSurface, borderColor: colors.border }]}>
           {(['chat', 'transactions'] as Tab[]).map((tab) => (
-            <TouchableOpacity
+            <Pressable
               key={tab}
-              style={[styles.tab, activeTab === tab && { backgroundColor: colors.primary }]}
-              onPress={() => setActiveTab(tab)}
-              activeOpacity={0.8}
+              style={({ pressed }) => [styles.tab, activeTab === tab && { backgroundColor: colors.primary }, pressed && { opacity: 0.8 }]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setActiveTab(tab);
+              }}
             >
               <Ionicons
                 name={tab === 'chat' ? 'chatbubble-ellipses-outline' : 'receipt-outline'}
@@ -188,7 +197,7 @@ export default function Sidebar({
               <Text style={[styles.tabText, { color: activeTab === tab ? colors.white : colors.textSecondary }]}>
                 {tab === 'chat' ? 'Chat History' : 'Transactions'}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           ))}
         </View>
 
@@ -199,16 +208,21 @@ export default function Sidebar({
               userId={user?.id}
               activeSessionId={activeSessionId}
               onSelectSession={(sid) => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 onClose();
                 onSelectSession?.(sid);
               }}
               onNewChat={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 onClose();
                 onNewChat?.();
               }}
             />
           ) : (
-            <TxTab userId={user?.id} onPress={goToTx} />
+            <TxTab userId={user?.id} onPress={(txId) => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              goToTx(txId);
+            }} />
           )}
         </ScrollView>
 
@@ -220,10 +234,11 @@ export default function Sidebar({
             { icon: 'help-circle-outline', label: 'Help & Support', danger: false },
             { icon: 'log-out-outline', label: 'Sign Out', danger: true },
           ].map((item) => (
-            <TouchableOpacity
+            <Pressable
               key={item.label}
-              style={styles.footerItem}
+              style={({ pressed }) => [styles.footerItem, pressed && { opacity: 0.7 }]}
               onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 if (item.label === 'Sign Out') {
                   handleSignOut();
                 } else if (item.label === 'Settings') {
@@ -235,7 +250,7 @@ export default function Sidebar({
               <Text style={[styles.footerLabel, { color: item.danger ? colors.accentRed : colors.textSecondary }]}>
                 {item.label}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           ))}
         </View>
       </Animated.View>

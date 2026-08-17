@@ -225,6 +225,41 @@ export class CacheRepository {
     }
   }
 
+  // ─── BANKS ────────────────────────────────────────────────────────────────
+  public async cacheBanks(banks: Array<{ name: string; code: string; slug?: string }>): Promise<void> {
+    try {
+      const db = this.dbService.getDatabase();
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM banks');
+        for (const b of banks) {
+          if (!b.code || !b.name) continue;
+          await db.runAsync(
+            `INSERT OR REPLACE INTO banks (code, name, slug) VALUES (?, ?, ?)`,
+            [b.code, b.name, b.slug || '']
+          );
+        }
+      });
+      console.log(`[EXPO LOG][CACHE_REPO] Cached ${banks.length} banks into SQLite`);
+    } catch (e) {
+      console.error('[EXPO LOG][CACHE_REPO] Error caching banks:', e);
+    }
+  }
+
+  public async getCachedBanks(): Promise<Array<{ name: string; code: string; slug?: string }>> {
+    try {
+      const db = this.dbService.getDatabase();
+      const rows = await db.getAllAsync<any>('SELECT code, name, slug FROM banks ORDER BY name ASC');
+      return rows.map((r: any) => ({
+        code: r.code,
+        name: r.name,
+        slug: r.slug || undefined,
+      }));
+    } catch (e) {
+      console.error('[EXPO LOG][CACHE_REPO] Error getting cached banks:', e);
+      return [];
+    }
+  }
+
   public async clearUserCache(userId: string): Promise<void> {
     try {
       const db = this.dbService.getDatabase();
@@ -239,3 +274,4 @@ export class CacheRepository {
     }
   }
 }
+

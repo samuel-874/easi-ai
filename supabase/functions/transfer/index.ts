@@ -1,6 +1,7 @@
 // supabase/functions/transfer/index.ts
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { calculateTransferFeeBreakdown } from '../_shared/fee.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -85,7 +86,7 @@ serve(async (req: Request) => {
       });
     }
 
-    const fee = 10.75; // Standard NGN transfer fee
+    const { transferFee, stampDuty, totalFee: fee } = calculateTransferFeeBreakdown(amount);
     const totalDeduction = amount + fee;
 
     const adminSupabase = createClient(
@@ -108,9 +109,13 @@ serve(async (req: Request) => {
     }
 
     if (profile.balance < totalDeduction) {
+      const feeExplanation = stampDuty > 0
+        ? `₦${fee.toFixed(2)} (₦${transferFee.toFixed(2)} transfer fee + ₦${stampDuty.toFixed(2)} stamp duty)`
+        : `₦${fee.toFixed(2)} fee`;
+
       return new Response(
         JSON.stringify({
-          error: `Insufficient balance. Available: ₦${profile.balance.toLocaleString('en-NG')}, Required: ₦${totalDeduction.toLocaleString('en-NG')} (includes ₦${fee} fee)`,
+          error: `Insufficient balance. Available: ₦${profile.balance.toLocaleString('en-NG')}, Required: ₦${totalDeduction.toLocaleString('en-NG')} (includes ${feeExplanation})`,
         }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

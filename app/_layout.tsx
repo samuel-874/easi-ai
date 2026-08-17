@@ -3,12 +3,14 @@ import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { ThemeProvider, useTheme } from '@/lib/theme-context';
 import { ToastProvider } from '@/lib/toast-context';
 import PinSetupModal from '@/components/pin-setup-modal';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import * as NavigationBar from 'expo-navigation-bar';
 
 import * as SplashScreen from 'expo-splash-screen';
 
@@ -48,13 +50,28 @@ function AuthGuard() {
   return null;
 }
 
+// ─── Android Navigation Bar Theming ───────────────────────────────────────────
+function AndroidNavBarTheme() {
+  const { resolvedTheme, colors } = useTheme();
+
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      NavigationBar.setBackgroundColorAsync(colors.bg).catch(() => {});
+      NavigationBar.setButtonStyleAsync(resolvedTheme === 'dark' ? 'light' : 'dark').catch(() => {});
+    }
+  }, [resolvedTheme, colors.bg]);
+
+  return null;
+}
+
 function MainLayout() {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
 
   return (
     <>
-      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
       <AuthGuard />
+      <AndroidNavBarTheme />
       <PinSetupModal />
       <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
         <Stack.Screen name="index" />
@@ -74,7 +91,9 @@ export default function RootLayout() {
         <ThemeProvider>
           <AuthProvider>
             <ToastProvider>
-              <MainLayout />
+              <BottomSheetModalProvider>
+                <MainLayout />
+              </BottomSheetModalProvider>
             </ToastProvider>
           </AuthProvider>
         </ThemeProvider>

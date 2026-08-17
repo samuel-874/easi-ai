@@ -14,21 +14,26 @@ export async function checkBiometricSupport(): Promise<{
   enrolled: boolean;
   type: string;
 }> {
-  console.log("[EXPO LOG][BIOMETRICS] Checking hardware and enrollment status...");
-  const hasHardware = await LocalAuthentication.hasHardwareAsync();
-  const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-  const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
+  try {
+    console.log("[EXPO LOG][BIOMETRICS] Checking hardware and enrollment status...");
+    const hasHardware = await LocalAuthentication.hasHardwareAsync();
+    const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+    const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
 
-  const type = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
-    ? 'Face ID'
-    : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)
-    ? (Platform.OS === 'ios' ? 'Touch ID' : 'Fingerprint')
-    : types.includes(LocalAuthentication.AuthenticationType.IRIS)
-    ? 'Iris'
-    : 'Biometrics';
+    const type = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
+      ? 'Face ID'
+      : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)
+      ? (Platform.OS === 'ios' ? 'Touch ID' : 'Fingerprint')
+      : types.includes(LocalAuthentication.AuthenticationType.IRIS)
+      ? 'Iris'
+      : 'Biometrics';
 
-  console.log("[EXPO LOG][BIOMETRICS] Biometric support check result:", { supported: hasHardware, enrolled: isEnrolled, type });
-  return { supported: hasHardware, enrolled: isEnrolled, type };
+    console.log("[EXPO LOG][BIOMETRICS] Biometric support check result:", { supported: hasHardware, enrolled: isEnrolled, type });
+    return { supported: hasHardware, enrolled: isEnrolled, type };
+  } catch (err) {
+    console.warn("[EXPO LOG][BIOMETRICS] Error during checkBiometricSupport:", err);
+    return { supported: false, enrolled: false, type: 'Biometrics' };
+  }
 }
 
 /**
@@ -39,15 +44,20 @@ export async function authenticateWithBiometrics(
   promptMessage = 'Verify your identity',
   disableDeviceFallback = false
 ): Promise<boolean> {
-  console.log("[EXPO LOG][BIOMETRICS] Prompting biometric authentication with message:", promptMessage, "disableDeviceFallback:", disableDeviceFallback);
-  const result = await LocalAuthentication.authenticateAsync({
-    promptMessage,
-    fallbackLabel: disableDeviceFallback ? '' : 'Use PIN',
-    disableDeviceFallback,
-    cancelLabel: 'Cancel',
-  });
-  console.log("[EXPO LOG][BIOMETRICS] Authentication result success:", result.success);
-  return result.success;
+  try {
+    console.log("[EXPO LOG][BIOMETRICS] Prompting biometric authentication with message:", promptMessage, "disableDeviceFallback:", disableDeviceFallback);
+    const result = await LocalAuthentication.authenticateAsync({
+      promptMessage,
+      fallbackLabel: disableDeviceFallback ? '' : 'Use PIN',
+      disableDeviceFallback,
+      cancelLabel: 'Cancel',
+    });
+    console.log("[EXPO LOG][BIOMETRICS] Authentication result success:", result.success);
+    return result.success;
+  } catch (err) {
+    console.warn("[EXPO LOG][BIOMETRICS] Error during authenticateWithBiometrics:", err);
+    return false;
+  }
 }
 
 /**

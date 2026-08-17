@@ -1,6 +1,6 @@
 import React from "react";
 import { Image, StyleSheet, Text, View, ViewStyle, TextStyle, StyleProp } from "react-native";
-import { Colors } from "@/constants/colors";
+import { useTheme } from "@/lib/theme-context";
 
 interface AppLogoProps {
   size?: number;
@@ -15,6 +15,8 @@ export function AppLogo({
   textStyle,
   style,
 }: AppLogoProps) {
+  const { colors } = useTheme();
+
   return (
     <View style={[styles.container, style]}>
       <Image
@@ -26,7 +28,7 @@ export function AppLogo({
         }}
         resizeMode="contain"
       />
-      {showText && <Text style={[styles.brandText, textStyle]}>easi</Text>}
+      {showText && <Text style={[styles.brandText, { color: colors.textPrimary }, textStyle]}>easi</Text>}
     </View>
   );
 }
@@ -40,7 +42,6 @@ const styles = StyleSheet.create({
   brandText: {
     fontSize: 24,
     fontWeight: "800",
-    color: Colors.textPrimary,
     letterSpacing: -0.5,
   },
 });

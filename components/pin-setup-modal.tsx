@@ -11,13 +11,14 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '@/constants/colors';
 import { useAuth } from '@/lib/auth-context';
+import { useTheme } from '@/lib/theme-context';
 import { useToast } from '@/lib/toast-context';
 import { supabase } from '@/lib/supabase';
 
 export default function PinSetupModal() {
   const { user, profile, updatePin, refreshProfile, isLoading: authLoading } = useAuth();
+  const { colors } = useTheme();
   const toast = useToast();
 
   const [pin, setPin] = useState(['', '', '', '', '', '']);
@@ -29,7 +30,6 @@ export default function PinSetupModal() {
   const isPinMissing = Boolean(user && !authLoading && profile && !profile.pin_hash);
   const isDvaMissing = Boolean(user && !authLoading && profile && !profile.account_number);
 
-  // Auto-retry DVA creation if user is logged in but missing virtual account
   useEffect(() => {
     if (isDvaMissing && user && !isProvisioningDva) {
       async function retryDva() {
@@ -48,115 +48,130 @@ export default function PinSetupModal() {
               : undefined,
           });
           await refreshProfile();
-        } catch (err) {
-          console.log('Background DVA retry error:', err);
+        } catch (e) {
+          console.warn('[EXPO LOG] DVA creation retry failed:', e);
         } finally {
           setIsProvisioningDva(false);
         }
       }
       retryDva();
     }
-  }, [isDvaMissing, user]);
+  }, [isDvaMissing, user, isProvisioningDva, profile?.first_name, profile?.last_name, profile?.phone, refreshProfile]);
 
   useEffect(() => {
-    let timeout: ReturnType<typeof setTimeout>;
     if (isPinMissing) {
-      timeout = setTimeout(() => {
-        setStableShow(true);
-      }, 800);
+      setStableShow(true);
     } else {
       setStableShow(false);
     }
-    return () => {
-      if (timeout) clearTimeout(timeout);
-    };
   }, [isPinMissing]);
 
-  if (!stableShow) return null;
+  const handlePinChange = (text: string, index: number) => {
+    const cleanText = text.replace(/[^0-9]/g, '');
+    const newPin = [...pin];
 
-  const handlePinInput = (val: string, idx: number) => {
-    const p = [...pin];
-    p[idx] = val;
-    setPin(p);
-    if (val && idx < 5) {
-      pinRefs.current[idx + 1]?.focus();
-    }
-  };
-
-  const handleSavePin = async () => {
-    const pinStr = pin.join('');
-    if (pinStr.length < 6) {
-      toast.warning('PIN Incomplete', 'Please enter all 6 digits of your PIN.');
+    if (cleanText.length > 1) {
+      const digits = cleanText.slice(0, 6).split('');
+      for (let i = 0; i < 6; i++) {
+        newPin[i] = digits[i] || '';
+      }
+      setPin(newPin);
+      if (digits.length === 6) {
+        savePin(newPin.join(''));
+      } else {
+        pinRefs.current[Math.min(digits.length, 5)]?.focus();
+      }
       return;
     }
 
-    setIsSubmitting(true);
-    const { error } = await updatePin(pinStr);
-    setIsSubmitting(false);
+    newPin[index] = cleanText;
+    setPin(newPin);
 
-    if (error) {
-      toast.error('Failed to Save PIN', error.message || 'Could not update your PIN.');
-    } else {
-      toast.success('PIN Set Successfully', 'Your 6-digit transaction PIN is now saved.');
-      setPin(['', '', '', '', '', '']);
+    if (cleanText && index < 5) {
+      pinRefs.current[index + 1]?.focus();
+    }
+
+    const fullPin = newPin.join('');
+    if (fullPin.length === 6) {
+      savePin(fullPin);
     }
   };
 
+  const handleKeyPress = (e: any, index: number) => {
+    if (e.nativeEvent.key === 'Backspace' && !pin[index] && index > 0) {
+      pinRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const savePin = async (finalPin: string) => {
+    setIsSubmitting(true);
+    const { error } = await updatePin(finalPin);
+    setIsSubmitting(false);
+
+    if (error) {
+      toast.error('PIN Setup Failed', error.message || 'Could not save your PIN.');
+      setPin(['', '', '', '', '', '']);
+      pinRefs.current[0]?.focus();
+    } else {
+      toast.success('PIN Created!', 'Your 6-digit transaction PIN has been saved.');
+      setStableShow(false);
+    }
+  };
+
+  if (!stableShow) return null;
+
   return (
-    <Modal
-      visible={stableShow}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-    >
+    <Modal visible={stableShow} animationType="slide" transparent statusBarTranslucent>
       <View style={styles.overlay}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.container}
-        >
-          <View style={styles.card}>
-            {/* Icon header */}
-            <View style={styles.iconWrap}>
-              <Ionicons name="shield-checkmark" size={32} color={Colors.primary} />
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
+          <View style={[styles.card, { backgroundColor: colors.bgCard, borderColor: colors.border }]}>
+            {/* Header Icon */}
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
+              <Ionicons name="shield-checkmark" size={32} color={colors.primary} />
             </View>
 
-            <Text style={styles.title}>Set Transaction PIN</Text>
-            <Text style={styles.subtitle}>
-              A 6-digit PIN is required to authorize transfers and secure your banking transactions.
+            {/* Title & Description */}
+            <Text style={[styles.title, { color: colors.textPrimary }]}>Create Transaction PIN</Text>
+            <Text style={[styles.description, { color: colors.textSecondary }]}>
+              Set a secure 6-digit PIN to authorize bank transfers and sensitive account actions.
             </Text>
 
-            {/* PIN Input Boxes */}
+            {/* 6-Digit PIN Inputs */}
             <View style={styles.pinRow}>
-              {pin.map((digit, idx) => (
+              {pin.map((digit, index) => (
                 <TextInput
-                  key={idx}
-                  ref={(r) => {
-                    pinRefs.current[idx] = r;
+                  key={index}
+                  ref={(el) => {
+                    pinRefs.current[index] = el;
                   }}
-                  style={[styles.pinBox, digit ? styles.pinBoxFilled : null]}
+                  style={[
+                    styles.pinBox,
+                    { backgroundColor: colors.bgInput, borderColor: colors.border, color: colors.textPrimary },
+                    digit ? { borderColor: colors.primary, backgroundColor: colors.primarySurface } : null,
+                  ]}
                   value={digit}
-                  onChangeText={(v) => handlePinInput(v, idx)}
+                  onChangeText={(text) => handlePinChange(text, index)}
+                  onKeyPress={(e) => handleKeyPress(e, index)}
                   keyboardType="number-pad"
-                  maxLength={1}
+                  maxLength={6}
                   secureTextEntry
                   selectTextOnFocus
+                  editable={!isSubmitting}
                 />
               ))}
             </View>
 
-            {/* Submit Button */}
-            <TouchableOpacity
-              style={styles.submitBtn}
-              onPress={handleSavePin}
-              disabled={isSubmitting}
-              activeOpacity={0.8}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.submitBtnText}>Save PIN & Continue</Text>
-              )}
-            </TouchableOpacity>
+            {isSubmitting && (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[styles.savingText, { color: colors.textSecondary }]}>Saving your PIN...</Text>
+              </View>
+            )}
+
+            <View style={styles.footerNote}>
+              <Ionicons name="lock-closed-outline" size={14} color={colors.textMuted} />
+              <Text style={[styles.footerText, { color: colors.textMuted }]}>Never share your PIN with anyone</Text>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -167,83 +182,73 @@ export default function PinSetupModal() {
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 20,
   },
   container: {
     width: '100%',
-    maxWidth: 400,
-    alignItems: 'center',
+    maxWidth: 420,
   },
   card: {
-    width: '100%',
-    backgroundColor: Colors.bg,
     borderRadius: 24,
+    borderWidth: 1,
     padding: 24,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.2,
-    shadowRadius: 24,
-    elevation: 10,
   },
-  iconWrap: {
+  iconCircle: {
     width: 64,
     height: 64,
-    borderRadius: 20,
-    backgroundColor: Colors.primaryMuted,
+    borderRadius: 32,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
   },
   title: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    textAlign: 'center',
     marginBottom: 8,
-    textAlign: 'center',
   },
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
+  description: {
+    fontSize: 13,
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
+    lineHeight: 18,
+    marginBottom: 20,
   },
   pinRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 28,
+    width: '100%',
+    marginBottom: 16,
   },
   pinBox: {
-    width: 44,
-    height: 54,
+    flex: 1,
+    height: 52,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: Colors.border,
-    backgroundColor: Colors.bgInput,
     textAlign: 'center',
-    fontSize: 20,
-    color: Colors.textPrimary,
+    fontSize: 22,
     fontWeight: '800',
   },
-  pinBoxFilled: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primarySurface,
-  },
-  submitBtn: {
-    width: '100%',
-    height: 54,
-    borderRadius: 100,
-    backgroundColor: Colors.primary,
-    justifyContent: 'center',
+  loadingRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
   },
-  submitBtnText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: Colors.white,
+  savingText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  footerNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  footerText: {
+    fontSize: 12,
   },
 });

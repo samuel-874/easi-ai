@@ -13,10 +13,11 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Colors } from '@/constants/colors';
+import { useTheme } from '@/lib/theme-context';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { clearBiometricCredentials } from '@/lib/biometrics';
+import { CacheRepository } from '@/lib/repositories/cache-repository';
 
 const { width } = Dimensions.get('window');
 const SIDEBAR_WIDTH = width * 0.84;
@@ -25,9 +26,12 @@ type Tab = 'chat' | 'transactions';
 
 export interface ChatSessionRow {
   id: string;
+  user_id?: string;
   title: string;
   preview: string;
   tags: string[];
+  is_archived?: boolean;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -71,6 +75,7 @@ export default function Sidebar({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, profile, signOut } = useAuth();
+  const { colors } = useTheme();
 
   const slideX = useRef(new Animated.Value(-SIDEBAR_WIDTH)).current;
   const overlayOpacity = useRef(new Animated.Value(0)).current;
@@ -113,6 +118,11 @@ export default function Sidebar({
     setTimeout(() => router.push(`/(app)/transaction/${txId}`), 280);
   };
 
+  const handleSettingsPress = () => {
+    onClose();
+    setTimeout(() => router.push('/(app)/settings'), 200);
+  };
+
   return (
     <View style={styles.root} pointerEvents={visible ? 'auto' : 'none'}>
       {/* Overlay */}
@@ -122,52 +132,60 @@ export default function Sidebar({
 
       {/* Panel */}
       <Animated.View
-        style={[styles.panel, { transform: [{ translateX: slideX }], paddingTop: insets.top }]}
+        style={[
+          styles.panel,
+          {
+            transform: [{ translateX: slideX }],
+            paddingTop: insets.top,
+            backgroundColor: colors.bg,
+            borderRightColor: colors.border,
+          },
+        ]}
       >
         {/* User header */}
-        <View style={styles.userHeader}>
+        <View style={[styles.userHeader, { borderBottomColor: colors.border, backgroundColor: colors.bgSurface }]}>
           <View style={styles.userRow}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initials}</Text>
+            <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
+              <Text style={[styles.avatarText, { color: colors.accent }]}>{initials}</Text>
             </View>
             <View style={styles.userMeta}>
-              <Text style={styles.userName}>{fullName}</Text>
-              <Text style={styles.userSub}>{bankName} · {tier}</Text>
+              <Text style={[styles.userName, { color: colors.textPrimary }]}>{fullName}</Text>
+              <Text style={[styles.userSub, { color: colors.textSecondary }]}>{bankName} · {tier}</Text>
             </View>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Ionicons name="close" size={18} color={Colors.textSecondary} />
+            <TouchableOpacity style={[styles.closeBtn, { backgroundColor: colors.bg, borderColor: colors.border }]} onPress={onClose}>
+              <Ionicons name="close" size={18} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           <View style={styles.balanceRow}>
             <View>
-              <Text style={styles.balLabel}>Available balance</Text>
-              <Text style={styles.balAmount}>
+              <Text style={[styles.balLabel, { color: colors.textMuted }]}>Available balance</Text>
+              <Text style={[styles.balAmount, { color: colors.textPrimary }]}>
                 ₦{balance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
               </Text>
             </View>
-            <View style={styles.acctPill}>
-              <Text style={styles.acctNum}>{accountNumber}</Text>
-              <Text style={styles.acctBank}>{bankName}</Text>
+            <View style={[styles.acctPill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+              <Text style={[styles.acctNum, { color: colors.textPrimary }]}>{accountNumber}</Text>
+              <Text style={[styles.acctBank, { color: colors.textMuted }]}>{bankName}</Text>
             </View>
           </View>
         </View>
 
         {/* Tab switcher */}
-        <View style={styles.tabBar}>
+        <View style={[styles.tabBar, { backgroundColor: colors.bgSurface, borderColor: colors.border }]}>
           {(['chat', 'transactions'] as Tab[]).map((tab) => (
             <TouchableOpacity
               key={tab}
-              style={[styles.tab, activeTab === tab && styles.tabActive]}
+              style={[styles.tab, activeTab === tab && { backgroundColor: colors.primary }]}
               onPress={() => setActiveTab(tab)}
               activeOpacity={0.8}
             >
               <Ionicons
                 name={tab === 'chat' ? 'chatbubble-ellipses-outline' : 'receipt-outline'}
                 size={14}
-                color={activeTab === tab ? Colors.white : Colors.textSecondary}
+                color={activeTab === tab ? colors.white : colors.textSecondary}
               />
-              <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
+              <Text style={[styles.tabText, { color: activeTab === tab ? colors.white : colors.textSecondary }]}>
                 {tab === 'chat' ? 'Chat History' : 'Transactions'}
               </Text>
             </TouchableOpacity>
@@ -196,7 +214,7 @@ export default function Sidebar({
 
         {/* Footer */}
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.footerDivider} />
+          <View style={[styles.footerDivider, { backgroundColor: colors.border }]} />
           {[
             { icon: 'settings-outline', label: 'Settings', danger: false },
             { icon: 'help-circle-outline', label: 'Help & Support', danger: false },
@@ -208,11 +226,15 @@ export default function Sidebar({
               onPress={() => {
                 if (item.label === 'Sign Out') {
                   handleSignOut();
+                } else if (item.label === 'Settings') {
+                  handleSettingsPress();
                 }
               }}
             >
-              <Ionicons name={item.icon as any} size={18} color={item.danger ? Colors.accentRed : Colors.textSecondary} />
-              <Text style={[styles.footerLabel, item.danger && { color: Colors.accentRed }]}>{item.label}</Text>
+              <Ionicons name={item.icon as any} size={18} color={item.danger ? colors.accentRed : colors.textSecondary} />
+              <Text style={[styles.footerLabel, { color: item.danger ? colors.accentRed : colors.textSecondary }]}>
+                {item.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -222,7 +244,7 @@ export default function Sidebar({
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// CHAT HISTORY TAB
+// CHAT HISTORY TAB (WITH LOCAL SQLITE CACHING)
 // ──────────────────────────────────────────────────────────────────────────────
 function ChatTab({
   userId,
@@ -235,23 +257,42 @@ function ChatTab({
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
 }) {
+  const { colors } = useTheme();
   const [sessions, setSessions] = useState<ChatSessionRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchSessions = useCallback(async () => {
     if (!userId) return;
-    setLoading(true);
-    const { data } = await supabase
-      .from('chat_sessions')
-      .select('*')
-      .eq('user_id', userId)
-      .is('deleted_at', null)
-      .order('updated_at', { ascending: false });
 
-    if (data) {
-      setSessions(data as ChatSessionRow[]);
+    const cacheRepo = new CacheRepository();
+
+    // 1. Read cached data first
+    const cached = await cacheRepo.getCachedChatSessions(userId);
+    if (cached.length > 0) {
+      setSessions(cached);
+      setLoading(false);
     }
-    setLoading(false);
+
+    // 2. Fetch fresh data from API
+    try {
+      const { data, error } = await supabase
+        .from('chat_sessions')
+        .select('*')
+        .eq('user_id', userId)
+        .is('deleted_at', null)
+        .order('updated_at', { ascending: false });
+
+      if (!error && data) {
+        const fetchedSessions = data as ChatSessionRow[];
+        setSessions(fetchedSessions);
+        // 3. Update SQLite cache
+        await cacheRepo.cacheChatSessions(userId, fetchedSessions);
+      }
+    } catch (err) {
+      console.log('[EXPO LOG][SIDEBAR] Error fetching fresh chat sessions:', err);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => {
@@ -259,8 +300,12 @@ function ChatTab({
   }, [fetchSessions]);
 
   const tagColors: Record<string, string> = {
-    Active: Colors.accentGreen, Transfer: Colors.primary, Insight: Colors.accentAmber,
-    Credit: Colors.accentGreen, Bills: '#A855F7', Snap: '#06B6D4',
+    Active: colors.accentGreen,
+    Transfer: colors.primary,
+    Insight: colors.accentAmber,
+    Credit: colors.accentGreen,
+    Bills: '#A855F7',
+    Snap: '#06B6D4',
   };
 
   const formatTime = (iso: string) => {
@@ -276,24 +321,30 @@ function ChatTab({
 
   return (
     <View>
-      {/* New conversation button */}
-      <TouchableOpacity style={list.newChatBtn} onPress={onNewChat} activeOpacity={0.8}>
-        <Ionicons name="add-circle" size={20} color={Colors.primary} />
-        <Text style={list.newChatBtnText}>New Conversation</Text>
+      <TouchableOpacity
+        style={[
+          list.newChatBtn,
+          { backgroundColor: colors.primarySurface, borderColor: colors.primaryMuted },
+        ]}
+        onPress={onNewChat}
+        activeOpacity={0.8}
+      >
+        <Ionicons name="add-circle" size={20} color={colors.primary} />
+        <Text style={[list.newChatBtnText, { color: colors.primary }]}>New Conversation</Text>
       </TouchableOpacity>
 
-      <Text style={list.section}>Recent Conversations</Text>
+      <Text style={[list.section, { color: colors.textMuted }]}>Recent Conversations</Text>
 
-      {loading ? (
+      {loading && sessions.length === 0 ? (
         <View style={list.emptyWrap}>
-          <ActivityIndicator size="small" color={Colors.primary} />
-          <Text style={list.loadingText}>Loading conversations...</Text>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[list.loadingText, { color: colors.textMuted }]}>Loading conversations...</Text>
         </View>
       ) : sessions.length === 0 ? (
         <View style={list.emptyWrap}>
-          <Ionicons name="chatbubbles-outline" size={32} color={Colors.textMuted} />
-          <Text style={list.emptyTitle}>No conversations yet</Text>
-          <Text style={list.emptySub}>Start a new chat to ask Easi anything about your finances.</Text>
+          <Ionicons name="chatbubbles-outline" size={32} color={colors.textMuted} />
+          <Text style={[list.emptyTitle, { color: colors.textPrimary }]}>No conversations yet</Text>
+          <Text style={[list.emptySub, { color: colors.textSecondary }]}>Start a new chat to ask Easi anything about your finances.</Text>
         </View>
       ) : (
         sessions.map((s) => {
@@ -302,25 +353,29 @@ function ChatTab({
           return (
             <TouchableOpacity
               key={s.id}
-              style={[list.chatItem, isActive && list.chatItemActive]}
+              style={[
+                list.chatItem,
+                { borderBottomColor: colors.border },
+                isActive && { backgroundColor: colors.primarySurface, borderBottomWidth: 0 },
+              ]}
               onPress={() => onSelectSession(s.id)}
               activeOpacity={0.75}
             >
-              <View style={[list.activeDot, isActive && list.activeDotLit]} />
+              <View style={[list.activeDot, { backgroundColor: colors.border }, isActive && { backgroundColor: colors.accentGreen }]} />
               <View style={list.chatBody}>
                 <View style={list.chatTopRow}>
-                  <Text style={list.chatTitle} numberOfLines={1}>
+                  <Text style={[list.chatTitle, { color: colors.textPrimary }]} numberOfLines={1}>
                     {s.title}
                   </Text>
-                  <Text style={list.chatTime}>{formatTime(s.updated_at)}</Text>
+                  <Text style={[list.chatTime, { color: colors.textMuted }]}>{formatTime(s.updated_at)}</Text>
                 </View>
-                <Text style={list.chatPreview} numberOfLines={2}>
+                <Text style={[list.chatPreview, { color: colors.textSecondary }]} numberOfLines={2}>
                   {s.preview || 'No messages yet'}
                 </Text>
                 <View style={list.tagsRow}>
                   {tags.map((tag) => (
-                    <View key={tag} style={[list.tag, { backgroundColor: (tagColors[tag] || Colors.primary) + '18' }]}>
-                      <Text style={[list.tagText, { color: tagColors[tag] || Colors.primary }]}>{tag}</Text>
+                    <View key={tag} style={[list.tag, { backgroundColor: (tagColors[tag] || colors.primary) + '18' }]}>
+                      <Text style={[list.tagText, { color: tagColors[tag] || colors.primary }]}>{tag}</Text>
                     </View>
                   ))}
                 </View>
@@ -334,7 +389,7 @@ function ChatTab({
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// TRANSACTIONS TAB
+// TRANSACTIONS TAB (WITH LOCAL SQLITE CACHING)
 // ──────────────────────────────────────────────────────────────────────────────
 function TxTab({
   userId,
@@ -343,29 +398,47 @@ function TxTab({
   userId?: string;
   onPress: (txId: string) => void;
 }) {
+  const { colors } = useTheme();
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchTransactions = useCallback(async () => {
     if (!userId) return;
-    setLoading(true);
-    const { data } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('user_id', userId)
-      .order('date_iso', { ascending: false });
 
-    if (data) {
-      setTransactions(data as TransactionRow[]);
+    const cacheRepo = new CacheRepository();
+
+    // 1. Read cached data first
+    const cached = await cacheRepo.getCachedTransactions(userId);
+    if (cached.length > 0) {
+      setTransactions(cached);
+      setLoading(false);
     }
-    setLoading(false);
+
+    // 2. Fetch fresh data from API
+    try {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('*')
+        .eq('user_id', userId)
+        .order('date_iso', { ascending: false });
+
+      if (!error && data) {
+        const fetchedTx = data as TransactionRow[];
+        setTransactions(fetchedTx);
+        // 3. Update SQLite cache
+        await cacheRepo.cacheTransactions(userId, fetchedTx);
+      }
+    } catch (err) {
+      console.log('[EXPO LOG][SIDEBAR] Error fetching fresh transactions:', err);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => {
     fetchTransactions();
   }, [fetchTransactions]);
 
-  // Group transactions by Date Label
   const groupTransactions = (txs: TransactionRow[]) => {
     const today = new Date();
     const yesterday = new Date(today);
@@ -401,42 +474,47 @@ function TxTab({
 
   return (
     <View>
-      <Text style={list.section}>Recent Transactions</Text>
+      <Text style={[list.section, { color: colors.textMuted }]}>Recent Transactions</Text>
 
-      {loading ? (
+      {loading && transactions.length === 0 ? (
         <View style={list.emptyWrap}>
-          <ActivityIndicator size="small" color={Colors.primary} />
-          <Text style={list.loadingText}>Loading transactions...</Text>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[list.loadingText, { color: colors.textMuted }]}>Loading transactions...</Text>
         </View>
       ) : transactions.length === 0 ? (
         <View style={list.emptyWrap}>
-          <Ionicons name="receipt-outline" size={32} color={Colors.textMuted} />
-          <Text style={list.emptyTitle}>No transactions yet</Text>
-          <Text style={list.emptySub}>Your deposits and transfers will appear here automatically.</Text>
+          <Ionicons name="receipt-outline" size={32} color={colors.textMuted} />
+          <Text style={[list.emptyTitle, { color: colors.textPrimary }]}>No transactions yet</Text>
+          <Text style={[list.emptySub, { color: colors.textSecondary }]}>Your deposits and transfers will appear here automatically.</Text>
         </View>
       ) : (
         grouped.map(([label, items]) => (
           <View key={label}>
-            <Text style={list.subSection}>{label}</Text>
+            <Text style={[list.subSection, { color: colors.textMuted }]}>{label}</Text>
             {items.map((tx) => (
-              <TouchableOpacity key={tx.id} style={list.txRow} onPress={() => onPress(tx.id)} activeOpacity={0.75}>
-                <View style={[list.txIcon, { backgroundColor: (tx.category_color || Colors.primary) + '18' }]}>
-                  <Ionicons name={(tx.category_icon as any) || 'swap-horizontal'} size={17} color={tx.category_color || Colors.primary} />
+              <TouchableOpacity
+                key={tx.id}
+                style={[list.txRow, { borderBottomColor: colors.border }]}
+                onPress={() => onPress(tx.id)}
+                activeOpacity={0.75}
+              >
+                <View style={[list.txIcon, { backgroundColor: (tx.category_color || colors.primary) + '18' }]}>
+                  <Ionicons name={(tx.category_icon as any) || 'swap-horizontal'} size={17} color={tx.category_color || colors.primary} />
                 </View>
                 <View style={list.txInfo}>
-                  <Text style={list.txName} numberOfLines={1}>{tx.name}</Text>
-                  <Text style={list.txMeta}>{tx.category} · {tx.date ? tx.date.split(',')[0] : 'Transfer'}</Text>
+                  <Text style={[list.txName, { color: colors.textPrimary }]} numberOfLines={1}>{tx.name}</Text>
+                  <Text style={[list.txMeta, { color: colors.textMuted }]}>{tx.category} · {tx.date ? tx.date.split(',')[0] : 'Transfer'}</Text>
                 </View>
                 <View style={list.txRight}>
-                  <Text style={[list.txAmount, { color: tx.type === 'credit' ? Colors.accentGreen : Colors.textPrimary }]}>
+                  <Text style={[list.txAmount, { color: tx.type === 'credit' ? colors.accentGreen : colors.textPrimary }]}>
                     {tx.type === 'credit' ? '+' : '−'}₦{tx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                   </Text>
                   <View style={list.txStatus}>
-                    <View style={[list.txDot, { backgroundColor: tx.status === 'success' ? Colors.accentGreen : Colors.accentAmber }]} />
-                    <Text style={list.txStatusText}>{tx.status}</Text>
+                    <View style={[list.txDot, { backgroundColor: tx.status === 'success' ? colors.accentGreen : colors.accentAmber }]} />
+                    <Text style={[list.txStatusText, { color: colors.textMuted }]}>{tx.status}</Text>
                   </View>
                 </View>
-                <Ionicons name="chevron-forward" size={13} color={Colors.textMuted} style={{ marginLeft: 2 }} />
+                <Ionicons name="chevron-forward" size={13} color={colors.textMuted} style={{ marginLeft: 2 }} />
               </TouchableOpacity>
             ))}
           </View>
@@ -447,49 +525,46 @@ function TxTab({
 }
 
 const list = StyleSheet.create({
-  section: { fontSize: 10, fontWeight: '700', color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 14, marginBottom: 8, marginLeft: 2 },
-  subSection: { fontSize: 10, fontWeight: '700', color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 12, marginBottom: 6, marginLeft: 2 },
+  section: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 14, marginBottom: 8, marginLeft: 2 },
+  subSection: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 12, marginBottom: 6, marginLeft: 2 },
 
   // New Chat Btn
   newChatBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primarySurface, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.primaryMuted,
+    borderRadius: 12, borderWidth: 1,
     paddingHorizontal: 14, paddingVertical: 10, marginTop: 4, marginBottom: 8,
   },
-  newChatBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
+  newChatBtnText: { fontSize: 13, fontWeight: '700' },
 
   // Empty wrap
   emptyWrap: { alignItems: 'center', justifyContent: 'center', paddingVertical: 32, gap: 8 },
-  emptyTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary, marginTop: 4 },
-  emptySub: { fontSize: 12, color: Colors.textSecondary, textAlign: 'center', paddingHorizontal: 16, lineHeight: 18 },
-  loadingText: { fontSize: 12, color: Colors.textMuted, marginTop: 8 },
+  emptyTitle: { fontSize: 14, fontWeight: '700', marginTop: 4 },
+  emptySub: { fontSize: 12, textAlign: 'center', paddingHorizontal: 16, lineHeight: 18 },
+  loadingText: { fontSize: 12, marginTop: 8 },
 
   // Chat items
-  chatItem: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  chatItemActive: { backgroundColor: Colors.primarySurface, marginHorizontal: -16, paddingHorizontal: 16, borderRadius: 14, borderBottomWidth: 0 },
-  activeDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.border, marginTop: 5, flexShrink: 0 },
-  activeDotLit: { backgroundColor: Colors.accentGreen },
+  chatItem: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 12, gap: 10, borderBottomWidth: 1 },
+  activeDot: { width: 7, height: 7, borderRadius: 4, marginTop: 5, flexShrink: 0 },
   chatBody: { flex: 1 },
   chatTopRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 },
-  chatTitle: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, flex: 1, marginRight: 8 },
-  chatTime: { fontSize: 10, color: Colors.textMuted, fontWeight: '500' },
-  chatPreview: { fontSize: 12, color: Colors.textSecondary, lineHeight: 17, marginBottom: 7 },
+  chatTitle: { fontSize: 13, fontWeight: '700', flex: 1, marginRight: 8 },
+  chatTime: { fontSize: 10, fontWeight: '500' },
+  chatPreview: { fontSize: 12, lineHeight: 17, marginBottom: 7 },
   tagsRow: { flexDirection: 'row', gap: 5 },
   tag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 },
   tagText: { fontSize: 10, fontWeight: '700' },
 
   // Tx rows
-  txRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, gap: 10, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  txRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, gap: 10, borderBottomWidth: 1 },
   txIcon: { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
   txInfo: { flex: 1 },
-  txName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
-  txMeta: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
+  txName: { fontSize: 13, fontWeight: '700' },
+  txMeta: { fontSize: 11, marginTop: 2 },
   txRight: { alignItems: 'flex-end', flexShrink: 0 },
   txAmount: { fontSize: 13, fontWeight: '800' },
   txStatus: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2 },
   txDot: { width: 5, height: 5, borderRadius: 3 },
-  txStatusText: { fontSize: 9, color: Colors.textMuted, fontWeight: '500', textTransform: 'capitalize' },
+  txStatusText: { fontSize: 9, fontWeight: '500', textTransform: 'capitalize' },
 });
 
 const styles = StyleSheet.create({
@@ -498,55 +573,48 @@ const styles = StyleSheet.create({
 
   panel: {
     position: 'absolute', top: 0, left: 0, bottom: 0, width: SIDEBAR_WIDTH,
-    backgroundColor: Colors.bg,
-    borderRightWidth: 1, borderRightColor: Colors.border,
+    borderRightWidth: 1,
     shadowColor: '#000', shadowOffset: { width: 8, height: 0 }, shadowOpacity: 0.12, shadowRadius: 24,
   },
 
   // User header
   userHeader: {
     paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16,
-    borderBottomWidth: 1, borderBottomColor: Colors.border,
-    backgroundColor: Colors.bgSurface,
+    borderBottomWidth: 1,
   },
   userRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
   avatar: {
     width: 44, height: 44, borderRadius: 14,
-    backgroundColor: Colors.primary,
     justifyContent: 'center', alignItems: 'center',
   },
-  avatarText: { fontSize: 14, fontWeight: '800', color: Colors.accent },
+  avatarText: { fontSize: 14, fontWeight: '800' },
   userMeta: { flex: 1 },
-  userName: { fontSize: 15, fontWeight: '800', color: Colors.textPrimary },
-  userSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
+  userName: { fontSize: 15, fontWeight: '800' },
+  userSub: { fontSize: 12, marginTop: 2 },
   closeBtn: {
     width: 30, height: 30, borderRadius: 9,
-    backgroundColor: Colors.bg, borderWidth: 1, borderColor: Colors.border,
-    justifyContent: 'center', alignItems: 'center',
+    borderWidth: 1, justifyContent: 'center', alignItems: 'center',
   },
   balanceRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  balLabel: { fontSize: 10, color: Colors.textMuted, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 },
-  balAmount: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -0.5 },
+  balLabel: { fontSize: 10, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 },
+  balAmount: { fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
   acctPill: {
-    backgroundColor: Colors.bg, borderRadius: 10, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: 10, borderWidth: 1,
     paddingHorizontal: 10, paddingVertical: 7, alignItems: 'flex-end',
   },
-  acctNum: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
-  acctBank: { fontSize: 9, color: Colors.textMuted, marginTop: 1 },
+  acctNum: { fontSize: 11, fontWeight: '700' },
+  acctBank: { fontSize: 9, marginTop: 1 },
 
   // Tab bar
   tabBar: {
     flexDirection: 'row', margin: 16, marginBottom: 0,
-    backgroundColor: Colors.bgSurface, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border, padding: 4, gap: 4,
+    borderRadius: 12, borderWidth: 1, padding: 4, gap: 4,
   },
   tab: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     gap: 6, paddingVertical: 9, borderRadius: 9,
   },
-  tabActive: { backgroundColor: Colors.primary },
-  tabText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
+  tabText: { fontSize: 12, fontWeight: '700' },
 
   // Scroll
   scroll: { flex: 1 },
@@ -554,7 +622,7 @@ const styles = StyleSheet.create({
 
   // Footer
   footer: { paddingHorizontal: 16 },
-  footerDivider: { height: 1, backgroundColor: Colors.border, marginBottom: 8 },
+  footerDivider: { height: 1, marginBottom: 8 },
   footerItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
-  footerLabel: { fontSize: 14, fontWeight: '600', color: Colors.textSecondary },
+  footerLabel: { fontSize: 14, fontWeight: '600' },
 });

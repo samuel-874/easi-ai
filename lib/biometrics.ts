@@ -1,5 +1,6 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 const BIOMETRIC_EMAIL_KEY = 'easi_biometric_email';
 const BIOMETRIC_PASSWORD_KEY = 'easi_biometric_password';
@@ -21,7 +22,9 @@ export async function checkBiometricSupport(): Promise<{
   const type = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
     ? 'Face ID'
     : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)
-    ? 'Fingerprint'
+    ? (Platform.OS === 'ios' ? 'Touch ID' : 'Fingerprint')
+    : types.includes(LocalAuthentication.AuthenticationType.IRIS)
+    ? 'Iris'
     : 'Biometrics';
 
   console.log("[EXPO LOG][BIOMETRICS] Biometric support check result:", { supported: hasHardware, enrolled: isEnrolled, type });
@@ -32,12 +35,15 @@ export async function checkBiometricSupport(): Promise<{
  * Prompt the user with a biometric authentication dialog.
  * Returns true on success.
  */
-export async function authenticateWithBiometrics(promptMessage = 'Verify your identity'): Promise<boolean> {
-  console.log("[EXPO LOG][BIOMETRICS] Prompting biometric authentication with message:", promptMessage);
+export async function authenticateWithBiometrics(
+  promptMessage = 'Verify your identity',
+  disableDeviceFallback = false
+): Promise<boolean> {
+  console.log("[EXPO LOG][BIOMETRICS] Prompting biometric authentication with message:", promptMessage, "disableDeviceFallback:", disableDeviceFallback);
   const result = await LocalAuthentication.authenticateAsync({
     promptMessage,
-    fallbackLabel: 'Use PIN',
-    disableDeviceFallback: false,
+    fallbackLabel: disableDeviceFallback ? '' : 'Use PIN',
+    disableDeviceFallback,
     cancelLabel: 'Cancel',
   });
   console.log("[EXPO LOG][BIOMETRICS] Authentication result success:", result.success);

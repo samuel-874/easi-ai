@@ -1,12 +1,12 @@
 import React from "react";
-import { Image, StyleSheet, Text, View, ViewStyle, TextStyle } from "react-native";
+import { Image, StyleSheet, Text, View, ViewStyle, TextStyle, StyleProp } from "react-native";
 import { Colors } from "@/constants/colors";
 
 interface AppLogoProps {
   size?: number;
   showText?: boolean;
-  textStyle?: TextStyle;
-  style?: ViewStyle;
+  textStyle?: StyleProp<TextStyle>;
+  style?: StyleProp<ViewStyle>;
 }
 
 export function AppLogo({

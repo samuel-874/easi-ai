@@ -6,17 +6,17 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StyleSheet } from 'react-native';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
+import { ThemeProvider, useTheme } from '@/lib/theme-context';
 import { ToastProvider } from '@/lib/toast-context';
 import PinSetupModal from '@/components/pin-setup-modal';
 
 import * as SplashScreen from 'expo-splash-screen';
 
-// Keep native splash screen visible while app initializes
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // ─── Auth Guard ───────────────────────────────────────────────────────────────
 function AuthGuard() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, isUnlocked } = useAuth();
   const router = useRouter();
   const segments = useSegments();
 
@@ -24,22 +24,46 @@ function AuthGuard() {
     if (isLoading) return;
 
     const inAuthGroup = segments[0] === '(auth)';
-    const inAppGroup = segments[0] === '(app)';
     const isIndex = !segments[0] || (segments[0] as string) === 'index';
 
-    // Allow root index route to handle initial splash screen routing
     if (isIndex) return;
 
-    if (!user && !inAuthGroup) {
-      // Not logged in — redirect to login
-      router.replace('/(auth)');
-    } else if (user && inAuthGroup) {
-      // Logged in but on auth screen — redirect to app
-      router.replace('/(app)/chat');
+    if (!user) {
+      if (!inAuthGroup) {
+        router.replace('/(auth)');
+      }
+    } else {
+      if (!isUnlocked) {
+        if (!inAuthGroup) {
+          router.replace('/(auth)');
+        }
+      } else {
+        if (inAuthGroup) {
+          router.replace('/(app)/chat');
+        }
+      }
     }
-  }, [user, isLoading, segments]);
+  }, [user, isLoading, isUnlocked, segments]);
 
   return null;
+}
+
+function MainLayout() {
+  const { theme } = useTheme();
+
+  return (
+    <>
+      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      <AuthGuard />
+      <PinSetupModal />
+      <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+        <Stack.Screen name="(app)" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      </Stack>
+    </>
+  );
 }
 
 // ─── Root Layout ──────────────────────────────────────────────────────────────
@@ -47,19 +71,13 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <AuthProvider>
-          <ToastProvider>
-            <StatusBar style="dark" />
-            <AuthGuard />
-            <PinSetupModal />
-            <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
-              <Stack.Screen name="index" />
-              <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-              <Stack.Screen name="(app)" options={{ headerShown: false }} />
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            </Stack>
-          </ToastProvider>
-        </AuthProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <ToastProvider>
+              <MainLayout />
+            </ToastProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

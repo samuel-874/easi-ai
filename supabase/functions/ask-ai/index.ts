@@ -90,6 +90,15 @@ function fuzzyMatchBank(
 
   if (!query) return [];
 
+  // 0. Direct bank code match (e.g. "032", "058", "033", "915", "50515")
+  const cleanCode = bankName.trim();
+  if (/^\d+$/.test(cleanCode)) {
+    const codeMatches = banks.filter(
+      (b) => b.code === cleanCode || b.code === cleanCode.padStart(3, "0"),
+    );
+    if (codeMatches.length > 0) return codeMatches;
+  }
+
   // 1. Exact name match
   const exact = banks.filter(
     (b) => b.name.toLowerCase() === bankName.toLowerCase(),
@@ -178,12 +187,13 @@ function extractRecentTransferDraft(
 
     const contentLower = String(m.content || "").toLowerCase();
     if (
-      m.role === "user" &&
-      (contentLower.includes("cancel") ||
-        contentLower.includes("stop") ||
-        contentLower.includes("never mind") ||
-        contentLower.includes("forget it") ||
-        contentLower.includes("reset"))
+      m.type === "transfer-result" ||
+      (m.role === "user" &&
+        (contentLower.includes("cancel") ||
+          contentLower.includes("stop") ||
+          contentLower.includes("never mind") ||
+          contentLower.includes("forget it") ||
+          contentLower.includes("reset")))
     ) {
       amount = null;
       account_number = null;
@@ -219,6 +229,88 @@ function extractRecentTransferDraft(
   }
 
   return { amount, account_number, bank_name, bank_code, recipient_name };
+}
+
+// ─── Past Transactions Recipient Search ──────────────────────────────────────
+interface PastRecipientMatch {
+  recipient_name: string;
+  account_number: string;
+  bank_name: string;
+  bank_code: string | null;
+}
+
+async function searchRecipientInTransactions(
+  dbClient: any,
+  userId: string,
+  query: string,
+  paystackSecret?: string,
+): Promise<PastRecipientMatch[]> {
+  const cleanQuery = query.trim().toLowerCase();
+  if (!cleanQuery || cleanQuery.length < 2) return [];
+
+  // Query transactions table with ILIKE on name or narration
+  const { data: rows } = await dbClient
+    .from("transactions")
+    .select("name, bank, account_number, narration")
+    .eq("user_id", userId)
+    .not("account_number", "is", null)
+    .or(`name.ilike.%${cleanQuery}%,narration.ilike.%${cleanQuery}%`)
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  if (!rows || rows.length === 0) return [];
+
+  // Fetch Paystack bank list if available for bank code/name resolution
+  let bankList: Array<{ name: string; slug: string; code: string }> = [];
+  if (paystackSecret) {
+    try {
+      const res = await fetch("https://api.paystack.co/bank?country=nigeria", {
+        headers: { Authorization: `Bearer ${paystackSecret}` },
+      });
+      const resJson = await res.json();
+      if (resJson.status && Array.isArray(resJson.data)) {
+        bankList = resJson.data;
+      }
+    } catch {}
+  }
+
+  const seenAccounts = new Set<string>();
+  const matches: PastRecipientMatch[] = [];
+
+  for (const row of rows) {
+    const acc = String(row.account_number ?? "").trim();
+    if (!/^\d{10}$/.test(acc)) continue;
+    if (seenAccounts.has(acc)) continue;
+
+    seenAccounts.add(acc);
+    const bankVal = String(row.bank ?? "").trim();
+    let resolvedBankName = bankVal;
+    let resolvedBankCode: string | null = null;
+
+    // Check if bankVal is numeric (bank code e.g. "058") or bank name (e.g. "GTBank")
+    if (/^\d+$/.test(bankVal)) {
+      resolvedBankCode = bankVal;
+      const matchedByCode = bankList.find((b) => b.code === bankVal);
+      if (matchedByCode) {
+        resolvedBankName = matchedByCode.name;
+      }
+    } else if (bankVal) {
+      const matchedByName = fuzzyMatchBank(bankVal, bankList);
+      if (matchedByName.length > 0) {
+        resolvedBankName = matchedByName[0].name;
+        resolvedBankCode = matchedByName[0].code;
+      }
+    }
+
+    matches.push({
+      recipient_name: row.name || query,
+      account_number: acc,
+      bank_name: resolvedBankName,
+      bank_code: resolvedBankCode,
+    });
+  }
+
+  return matches;
 }
 
 // ─── Main Handler ─────────────────────────────────────────────────────────────
@@ -345,7 +437,7 @@ serve(async (req: Request) => {
     const [txResult, profileResult] = await Promise.all([
       dbClient
         .from("transactions")
-        .select("amount, type, name, category, narration, date_iso, status, reference")
+        .select("amount, type, name, bank, account_number, category, narration, date_iso, status, reference")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(20),
@@ -402,9 +494,10 @@ USER'S LATEST MESSAGE: ${message}
 
 2) INTENT & ENTITY EXTRACTION & CONTEXT RETENTION
 - Intents: send_money, ask_balance, small_talk, cancel, confirm
-- Entities: amount, account_number, bank_name
+- Entities: amount, account_number, bank_name, recipient_name
 - Amount formats: 12000, 12,000, 12k/12K (→12000), ₦12k, NGN 12k → normalize to integer naira.
 - Account number MUST be exactly 10 digits. If invalid, say: "That account number looks invalid — account numbers are 10 digits. Could you re-check it?"
+- RECIPIENT LOOKUP BY NAME: If user asks to send money to a name (e.g., 'Send 5k to Daniel' or 'Transfer 10k to Samuel') without providing an account number or bank, extract recipient_name ('Daniel') and amount (5000). The system will search past transactions for '%name%'. If multiple accounts exist for that recipient, ask: "Which of the accounts for [Name]?" with the numbered list.
 
 CRITICAL CONTEXT RETENTION & TIME-AWARENESS RULES:
 - Entities (amount, account_number, bank_name) provided in recent messages (last 15 minutes) in the active conversation flow MUST BE MERGED into your data response.
@@ -463,25 +556,94 @@ CRITICAL RULES FOR action FIELD:
 
     // ── Server-Side Entity Merge & Action Promotion ─────────────────────
     const currentData = assistantResponse.data ?? {};
-    const mergedAmount = Number(currentData.amount) || draftState.amount || null;
-    const mergedAccountNumber =
+    let mergedAmount = Number(currentData.amount) || draftState.amount || null;
+    let mergedAccountNumber =
       (typeof currentData.account_number === "string" &&
       /^\d{10}$/.test(currentData.account_number)
         ? currentData.account_number
         : draftState.account_number) || null;
-    const mergedBankName =
+    let mergedBankName =
       (typeof currentData.bank_name === "string" && currentData.bank_name.trim()
         ? currentData.bank_name.trim()
         : draftState.bank_name) || null;
-    const mergedBankCode =
+    let mergedBankCode =
       (typeof currentData.bank_code === "string" && currentData.bank_code.trim()
         ? currentData.bank_code.trim()
         : draftState.bank_code) || null;
-    const mergedRecipientName =
+    let mergedRecipientName =
       (typeof currentData.recipient_name === "string" &&
       currentData.recipient_name.trim()
         ? currentData.recipient_name.trim()
         : draftState.recipient_name) || null;
+
+    // Check if user is confirming a pending transfer confirmation card
+    const trimmedMsg = message.trim().toLowerCase();
+    const isConfirmationMsg =
+      trimmedMsg === "yes" ||
+      trimmedMsg === "confirm" ||
+      trimmedMsg === "yes, confirm" ||
+      trimmedMsg === "yes, confirm the transfer" ||
+      trimmedMsg === "confirm transfer" ||
+      trimmedMsg === "go ahead" ||
+      trimmedMsg === "proceed" ||
+      trimmedMsg === "send it" ||
+      trimmedMsg.includes("confirm the transfer") ||
+      trimmedMsg.includes("yes, confirm");
+
+    const lastAssistantMsg = [...(historyMessages ?? [])]
+      .reverse()
+      .find((m: any) => m.role === "assistant");
+
+    const isPendingConfirmationCard =
+      lastAssistantMsg && lastAssistantMsg.type === "transfer-confirmation";
+
+    const isConfirming = (isConfirmationMsg && isPendingConfirmationCard) || assistantResponse.action === "initiate_transfer";
+
+    // ── Past Transactions Lookup by Recipient Name ─────────────────────
+    if (!isConfirming && !mergedAccountNumber) {
+      let recipientQuery = mergedRecipientName || "";
+      if (!recipientQuery) {
+        const match = message.match(/(?:send|transfer|pay)\s+(?:₦?\d+k?|\d+k?|money)?\s*(?:to)?\s+([a-zA-Z\s]+)/i);
+        if (match && match[1]) {
+          const candidate = match[1].replace(/\b(at|on|via|bank|in|the|account|to|naira|k)\b/gi, "").trim();
+          if (candidate.length >= 2) {
+            recipientQuery = candidate;
+          }
+        }
+      }
+
+      if (recipientQuery) {
+        console.log("[ask-ai] Searching past transactions for recipient query:", recipientQuery);
+        const matches = await searchRecipientInTransactions(
+          dbClient,
+          user.id,
+          recipientQuery,
+          paystackSecret,
+        );
+
+        if (matches.length === 1) {
+          const m = matches[0];
+          mergedAccountNumber = m.account_number;
+          mergedBankName = m.bank_name;
+          mergedBankCode = m.bank_code;
+          mergedRecipientName = m.recipient_name;
+          console.log("[ask-ai] Found single past transaction match:", m);
+        } else if (matches.length > 1) {
+          console.log(`[ask-ai] Found ${matches.length} matching past recipients for "${recipientQuery}"`);
+          const formattedName = recipientQuery.charAt(0).toUpperCase() + recipientQuery.slice(1);
+          const optionsList = matches
+            .map((m, i) => `${i + 1}. ${m.recipient_name} - ${m.bank_name} (${m.account_number})`)
+            .join("\n");
+
+          assistantResponse = {
+            message: `Which of the accounts for ${formattedName}?\n\n${optionsList}`,
+            type: "text",
+            action: "none",
+            data: { amount: mergedAmount, recipient_name: formattedName },
+          };
+        }
+      }
+    }
 
     assistantResponse.data = {
       amount: mergedAmount,
@@ -491,8 +653,12 @@ CRITICAL RULES FOR action FIELD:
       recipient_name: mergedRecipientName,
     };
 
-    // Promote action to resolve_account if all 3 required entities are now complete
-    if (
+    if (isConfirming) {
+      console.log(
+        "[ask-ai] User confirmed pending transfer -> setting action to initiate_transfer",
+      );
+      assistantResponse.action = "initiate_transfer";
+    } else if (
       assistantResponse.action === "none" &&
       mergedAmount &&
       mergedAmount > 0 &&
@@ -501,7 +667,7 @@ CRITICAL RULES FOR action FIELD:
       mergedBankName
     ) {
       console.log(
-        "[ask-ai] All 3 entities present after merging -> promoting action to resolve_account",
+        "[ask-ai] All 3 entities present after merging/past transaction lookup -> promoting action to resolve_account",
       );
       assistantResponse.action = "resolve_account";
     }
@@ -554,10 +720,31 @@ CRITICAL RULES FOR action FIELD:
             throw new Error("Could not retrieve bank list from payment provider");
           }
 
-          // Step B: Fuzzy match bank
-          const matchedBanks = fuzzyMatchBank(bankName, bankListData.data);
+          // Step B: Match bank by code first, then fuzzy match by name
+          const bankCodeFromData = String(data.bank_code ?? "");
+          const codeToTry = (bankCodeFromData && /^\d+$/.test(bankCodeFromData))
+            ? bankCodeFromData
+            : (/^\d+$/.test(bankName) ? bankName : null);
+
+          let matchedBanks: Array<{ name: string; slug: string; code: string }> = [];
+
+          if (codeToTry) {
+            const byCode = bankListData.data.find(
+              (b: any) => b.code === codeToTry || b.code === codeToTry.padStart(3, "0"),
+            );
+            if (byCode) {
+              matchedBanks = [byCode];
+            }
+          }
+
+          if (matchedBanks.length === 0) {
+            matchedBanks = fuzzyMatchBank(bankName, bankListData.data);
+          }
+
           console.log("[ask-ai] Bank match results:", {
             query: bankName,
+            bankCodeFromData,
+            codeToTry,
             matchCount: matchedBanks.length,
             matches: matchedBanks.map((b) => b.name).slice(0, 5),
           });

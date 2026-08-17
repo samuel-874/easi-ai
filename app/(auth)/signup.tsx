@@ -438,7 +438,7 @@ function SecurityStep({
             size={14}
             color={Colors.accentRed}
           />
-          <Text style={steps.errorText}>Passwords don't match</Text>
+          <Text style={steps.errorText}>Passwords do not match</Text>
         </View>
       )}
 

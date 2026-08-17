@@ -19,6 +19,7 @@ import { Colors } from '@/constants/colors';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { TransactionRow } from '@/components/sidebar';
+import { CacheRepository } from '@/lib/repositories/cache-repository';
 
 // Safely load ViewShot without crashing if native module is absent in Expo Go
 let ViewShotComponent: any = View;
@@ -64,7 +65,23 @@ export default function TransactionDetailScreen() {
   useEffect(() => {
     async function loadTransaction() {
       if (!id || !user) return;
-      setLoading(true);
+
+      const cacheRepo = new CacheRepository();
+
+      // 1. Try local cache first
+      const cached = await cacheRepo.getCachedTransactionById(id, user.id);
+      if (cached) {
+        setTx(cached);
+        setLoading(false);
+        Animated.parallel([
+          Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+          Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, damping: 20, stiffness: 180 }),
+        ]).start();
+      } else {
+        setLoading(true);
+      }
+
+      // 2. Fetch fresh data from API
       const { data } = await supabase
         .from('transactions')
         .select('*')

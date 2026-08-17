@@ -11,9 +11,10 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BiometricIcon } from '@/components/ui/biometric-icon';
 import * as Haptics from 'expo-haptics';
-import { Colors } from '@/constants/colors';
 import { useAuth } from '@/lib/auth-context';
+import { useTheme } from '@/lib/theme-context';
 import { useToast } from '@/lib/toast-context';
 import {
   checkBiometricSupport,
@@ -40,12 +41,14 @@ export default function TransferVerificationModal({
   onCancel,
 }: TransferVerificationModalProps) {
   const { profile } = useAuth();
+  const { colors } = useTheme();
   const toast = useToast();
 
   const [pin, setPin] = useState(['', '', '', '', '', '']);
   const [isVerifying, setIsVerifying] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricType, setBiometricType] = useState('Face ID');
+  const [showPinFallback, setShowPinFallback] = useState(false);
   const pinRefs = useRef<(TextInput | null)[]>([]);
 
   const amount = transferData?.amount ?? 0;
@@ -53,185 +56,202 @@ export default function TransferVerificationModal({
   const bankName = transferData?.bankName ?? 'Bank';
   const accountNumber = transferData?.accountNumber ?? '';
 
-  // Check biometric support & status when modal opens
   useEffect(() => {
     if (!visible) {
       setPin(['', '', '', '', '', '']);
       setIsVerifying(false);
+      setShowPinFallback(false);
       return;
     }
 
-    async function initBiometrics() {
+    async function checkAndPromptBiometrics() {
       const { supported, enrolled, type } = await checkBiometricSupport();
+      const enabled = await isBiometricLoginEnabled();
+      const isBioActive = supported && enrolled && (enabled || !!profile?.biometric_enabled);
       setBiometricType(type);
-      const isEnabled = await isBiometricLoginEnabled();
-      const available = supported && enrolled && (profile?.biometric_enabled || isEnabled);
-      setBiometricAvailable(available);
+      setBiometricAvailable(isBioActive);
 
-      // Auto-trigger biometric prompt if available
-      if (available) {
-        handleBiometricAuth(type);
+      if (isBioActive) {
+        // Automatically prompt native biometric authentication instead of waiting for PIN
+        const success = await authenticateWithBiometrics(
+          `Authorize transfer of ₦${amount.toLocaleString('en-NG')}`
+        );
+        if (success) {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          onVerified();
+        } else {
+          setShowPinFallback(true);
+        }
       }
     }
+    checkAndPromptBiometrics();
+  }, [visible, amount, profile?.biometric_enabled]);
 
-    initBiometrics();
-  }, [visible, profile?.biometric_enabled]);
-
-  const handleBiometricAuth = async (typeLabel?: string) => {
-    const label = typeLabel || biometricType;
-    try {
-      const success = await authenticateWithBiometrics(
-        `Authorize transfer of ₦${amount.toLocaleString('en-NG')} to ${recipientName}`
-      );
-      if (success) {
-        try {
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch {}
-        onVerified();
-      }
-    } catch (err) {
-      console.log('Biometric authentication error:', err);
+  const handleBiometricAuth = async () => {
+    const success = await authenticateWithBiometrics(
+      `Authorize transfer of ₦${amount.toLocaleString('en-NG')}`
+    );
+    if (success) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onVerified();
+    } else {
+      setShowPinFallback(true);
     }
   };
 
-  const handlePinInput = (val: string, idx: number) => {
-    const p = [...pin];
-    p[idx] = val;
-    setPin(p);
+  const handlePinChange = (text: string, index: number) => {
+    const cleanText = text.replace(/[^0-9]/g, '');
+    const newPin = [...pin];
 
-    if (val && idx < 5) {
-      pinRefs.current[idx + 1]?.focus();
+    if (cleanText.length > 1) {
+      const digits = cleanText.slice(0, 6).split('');
+      for (let i = 0; i < 6; i++) {
+        newPin[i] = digits[i] || '';
+      }
+      setPin(newPin);
+      if (digits.length === 6) {
+        verifyPin(newPin.join(''));
+      } else {
+        pinRefs.current[Math.min(digits.length, 5)]?.focus();
+      }
+      return;
     }
 
-    // Auto-submit when 6 digits entered
-    const newPinStr = p.join('');
-    if (newPinStr.length === 6) {
-      verifyPin(newPinStr);
+    newPin[index] = cleanText;
+    setPin(newPin);
+
+    if (cleanText && index < 5) {
+      pinRefs.current[index + 1]?.focus();
+    }
+
+    const fullPin = newPin.join('');
+    if (fullPin.length === 6) {
+      verifyPin(fullPin);
+    }
+  };
+
+  const handleKeyPress = (e: any, index: number) => {
+    if (e.nativeEvent.key === 'Backspace' && !pin[index] && index > 0) {
+      pinRefs.current[index - 1]?.focus();
     }
   };
 
   const verifyPin = async (enteredPin: string) => {
-    if (isVerifying) return;
     setIsVerifying(true);
 
-    try {
-      const correctPin = profile?.pin_hash;
-      if (!correctPin || enteredPin === correctPin) {
-        try {
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch {}
-        setIsVerifying(false);
-        onVerified();
-      } else {
-        try {
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        } catch {}
-        toast.error('Invalid PIN', 'The transaction PIN you entered is incorrect.');
-        setPin(['', '', '', '', '', '']);
-        pinRefs.current[0]?.focus();
-        setIsVerifying(false);
-      }
-    } catch (err) {
+    if (profile?.pin_hash && enteredPin === profile.pin_hash) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setIsVerifying(false);
-      toast.error('Verification Error', 'Failed to verify PIN. Please try again.');
+      onVerified();
+    } else {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setIsVerifying(false);
+      setPin(['', '', '', '', '', '']);
+      pinRefs.current[0]?.focus();
+      toast.error('Incorrect PIN', 'The transaction PIN you entered is invalid. Please try again.');
     }
   };
 
   if (!visible) return null;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={onCancel}
-    >
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent>
       <View style={styles.overlay}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.container}
-        >
-          <View style={styles.card}>
-            {/* Close Button */}
-            <TouchableOpacity style={styles.closeBtn} onPress={onCancel} activeOpacity={0.7}>
-              <Ionicons name="close" size={20} color={Colors.textMuted} />
-            </TouchableOpacity>
-
-            {/* Icon Header */}
-            <View style={styles.iconWrap}>
-              <Ionicons name="lock-closed" size={28} color={Colors.primary} />
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
+          <View style={[styles.card, { backgroundColor: colors.bgCard, borderColor: colors.border }]}>
+            {/* Header */}
+            <View style={styles.header}>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>Verify Transfer</Text>
+              <TouchableOpacity style={styles.closeBtn} onPress={onCancel}>
+                <Ionicons name="close" size={20} color={colors.textMuted} />
+              </TouchableOpacity>
             </View>
 
-            <Text style={styles.title}>Confirm Transfer</Text>
-
-            {/* Transfer Summary Badge */}
-            <View style={styles.summaryBox}>
-              <Text style={styles.summaryAmount}>
+            {/* Transfer Summary Card */}
+            <View style={[styles.summaryBox, { backgroundColor: colors.bgInput, borderColor: colors.border }]}>
+              <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>SENDING</Text>
+              <Text style={[styles.amountText, { color: colors.primary }]}>
                 ₦{amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
               </Text>
-              <Text style={styles.summaryRecipient} numberOfLines={1}>
-                to {recipientName}
-              </Text>
-              {bankName ? (
-                <Text style={styles.summaryBank}>
-                  {bankName} {accountNumber ? `• ${accountNumber}` : ''}
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.recipientRow}>
+                <View style={styles.recipientInfo}>
+                  <Text style={[styles.recipientName, { color: colors.textPrimary }]}>{recipientName}</Text>
+                  <Text style={[styles.recipientMeta, { color: colors.textSecondary }]}>
+                    {bankName} • {accountNumber}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {biometricAvailable && !showPinFallback ? (
+              <View style={styles.biometricArea}>
+                <TouchableOpacity
+                  style={[styles.biometricLargeBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
+                  onPress={handleBiometricAuth}
+                  activeOpacity={0.85}
+                >
+                  <BiometricIcon type={biometricType} size={42} color={colors.white} />
+                </TouchableOpacity>
+                <Text style={[styles.biometricLabel, { color: colors.textPrimary }]}>
+                  Authorize with {biometricType}
                 </Text>
-              ) : null}
-            </View>
+                <TouchableOpacity onPress={() => setShowPinFallback(true)} style={styles.usePinLink}>
+                  <Text style={[styles.usePinText, { color: colors.primary }]}>Use Transaction PIN instead</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <>
+                {/* PIN Instructions */}
+                <Text style={[styles.instructionText, { color: colors.textSecondary }]}>
+                  Enter your 6-digit Transaction PIN to authorize
+                </Text>
 
-            <Text style={styles.subtitle}>
-              Enter your 6-digit transaction PIN{biometricAvailable ? ` or use ${biometricType}` : ''} to authorize this payment.
-            </Text>
+                {/* 6-Digit PIN Input Boxes */}
+                <View style={styles.pinRow}>
+                  {pin.map((digit, index) => (
+                    <TextInput
+                      key={index}
+                      ref={(el) => {
+                        pinRefs.current[index] = el;
+                      }}
+                      style={[
+                        styles.pinBox,
+                        { backgroundColor: colors.bgInput, borderColor: colors.border, color: colors.textPrimary },
+                        digit ? { borderColor: colors.primary, backgroundColor: colors.primarySurface } : null,
+                      ]}
+                      value={digit}
+                      onChangeText={(text) => handlePinChange(text, index)}
+                      onKeyPress={(e) => handleKeyPress(e, index)}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      secureTextEntry
+                      selectTextOnFocus
+                      editable={!isVerifying}
+                    />
+                  ))}
+                </View>
 
-            {/* PIN Inputs */}
-            <View style={styles.pinRow}>
-              {pin.map((digit, idx) => (
-                <TextInput
-                  key={idx}
-                  ref={(r) => {
-                    pinRefs.current[idx] = r;
-                  }}
-                  style={[styles.pinBox, digit ? styles.pinBoxFilled : null]}
-                  value={digit}
-                  onChangeText={(v) => handlePinInput(v, idx)}
-                  keyboardType="number-pad"
-                  maxLength={1}
-                  secureTextEntry
-                  selectTextOnFocus
-                  autoFocus={idx === 0 && !biometricAvailable}
-                />
-              ))}
-            </View>
-
-            {/* Biometric Button if supported */}
-            {biometricAvailable && (
-              <TouchableOpacity
-                style={styles.biometricBtn}
-                onPress={() => handleBiometricAuth()}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={biometricType === 'Face ID' ? 'scan-outline' : 'finger-print-outline'}
-                  size={22}
-                  color={Colors.primary}
-                />
-                <Text style={styles.biometricBtnText}>Use {biometricType}</Text>
-              </TouchableOpacity>
+                {biometricAvailable && (
+                  <TouchableOpacity onPress={handleBiometricAuth} style={styles.usePinLink}>
+                    <Text style={[styles.usePinText, { color: colors.primary, textAlign: 'center' }]}>
+                      Scan {biometricType} again
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </>
             )}
 
-            {/* Verify Button */}
-            <TouchableOpacity
-              style={[styles.submitBtn, isVerifying && styles.disabledBtn]}
-              onPress={() => verifyPin(pin.join(''))}
-              disabled={isVerifying || pin.join('').length < 6}
-              activeOpacity={0.8}
-            >
-              {isVerifying ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.submitBtnText}>Authorize Transfer</Text>
-              )}
+            {isVerifying ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[styles.verifyingText, { color: colors.textSecondary }]}>Authorizing transfer...</Text>
+              </View>
+            ) : null}
+
+            {/* Cancel Button */}
+            <TouchableOpacity style={styles.cancelLink} onPress={onCancel} activeOpacity={0.6}>
+              <Text style={[styles.cancelLinkText, { color: colors.textMuted }]}>Cancel Transfer</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -250,136 +270,139 @@ const styles = StyleSheet.create({
   },
   container: {
     width: '100%',
-    maxWidth: 400,
-    alignItems: 'center',
+    maxWidth: 420,
   },
   card: {
-    width: '100%',
-    backgroundColor: Colors.bg,
-    borderRadius: 28,
+    borderRadius: 24,
+    borderWidth: 1,
     padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    elevation: 12,
+    gap: 16,
   },
-  closeBtn: {
-    position: 'absolute',
-    top: 16,
-    right: 16,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.bgSurface,
-    justifyContent: 'center',
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    zIndex: 10,
-  },
-  iconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
-    backgroundColor: Colors.primaryMuted,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 14,
-    marginTop: 4,
+    justifyContent: 'space-between',
   },
   title: {
     fontSize: 20,
     fontWeight: '800',
-    color: Colors.textPrimary,
-    marginBottom: 12,
-    textAlign: 'center',
+  },
+  closeBtn: {
+    padding: 4,
   },
   summaryBox: {
-    width: '100%',
-    backgroundColor: Colors.bgSurface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.border,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginBottom: 16,
+    padding: 16,
   },
-  summaryAmount: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: Colors.primary,
-    letterSpacing: -0.5,
-  },
-  summaryRecipient: {
-    fontSize: 14,
+  summaryLabel: {
+    fontSize: 10,
     fontWeight: '700',
-    color: Colors.textPrimary,
-    marginTop: 2,
+    letterSpacing: 0.8,
+    marginBottom: 4,
   },
-  summaryBank: {
+  amountText: {
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  divider: {
+    height: 1,
+    marginVertical: 12,
+  },
+  recipientRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  recipientInfo: {
+    flex: 1,
+  },
+  recipientName: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  recipientMeta: {
     fontSize: 12,
-    color: Colors.textMuted,
     marginTop: 2,
   },
-  subtitle: {
+  instructionText: {
     fontSize: 13,
-    color: Colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
+    marginTop: 4,
   },
   pinRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 20,
+    marginVertical: 8,
   },
   pinBox: {
-    width: 44,
+    flex: 1,
     height: 52,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: Colors.border,
-    backgroundColor: Colors.bgInput,
     textAlign: 'center',
-    fontSize: 20,
-    color: Colors.textPrimary,
+    fontSize: 22,
     fontWeight: '800',
   },
-  pinBoxFilled: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primarySurface,
+  loadingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+  },
+  verifyingText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   biometricBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    width: '100%',
     height: 48,
     borderRadius: 100,
-    backgroundColor: Colors.primaryMuted,
-    marginBottom: 12,
+    marginTop: 4,
   },
   biometricBtnText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-    color: Colors.primary,
   },
-  submitBtn: {
-    width: '100%',
-    height: 52,
-    borderRadius: 100,
-    backgroundColor: Colors.primary,
+  cancelLink: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  cancelLinkText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  biometricArea: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
+    gap: 12,
+  },
+  biometricLargeBtn: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
     justifyContent: 'center',
     alignItems: 'center',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 4,
   },
-  disabledBtn: {
-    opacity: 0.5,
+  biometricLabel: {
+    fontSize: 15,
+    fontWeight: '700',
   },
-  submitBtnText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: Colors.white,
+  usePinLink: {
+    marginTop: 8,
+    paddingVertical: 6,
+  },
+  usePinText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

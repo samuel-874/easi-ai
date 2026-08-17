@@ -5,9 +5,12 @@ import TransferVerificationModal from "@/components/transfer-verification-modal"
 import BiometricSetupModal from "@/components/biometric-setup-modal";
 import { Colors } from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 import { supabase } from "@/lib/supabase";
 import { checkBiometricSupport, isBiometricLoginEnabled } from "@/lib/biometrics";
+import { CacheRepository } from "@/lib/repositories/cache-repository";
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -16,6 +19,7 @@ import {
   Dimensions,
   FlatList,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   RefreshControl,
   StatusBar,
@@ -56,140 +60,458 @@ function ChatHeader({
   sessionTitle?: string | null;
 }) {
   const { profile } = useAuth();
+  const { colors } = useTheme();
+  const hdr = React.useMemo(() => getHdr(colors), [colors]);
   const [copied, setCopied] = useState(false);
+  const [copiedCard, setCopiedCard] = useState(false);
+  const [copiedDetails, setCopiedDetails] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   const balance = profile?.balance ?? 0;
   const accountNumber = profile?.account_number || "Pending...";
   const bankName = profile?.bank_name || "Easi Bank";
-  const initials =
-    `${profile?.first_name?.[0] || "E"}${profile?.last_name?.[0] || "A"}`.toUpperCase();
+  const firstName = profile?.first_name || "";
+  const lastName = profile?.last_name || "";
+  const tier = profile?.tier || "Tier 1";
+
+  const handleCopy = async () => {
+    if (profile?.account_number) {
+      try {
+        await Clipboard.setStringAsync(profile.account_number);
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (err) {
+        console.error("Error copying account number:", err);
+      }
+    }
+    setCopied(true);
+    setCopiedCard(true);
+    setTimeout(() => {
+      setCopied(false);
+      setCopiedCard(false);
+    }, 2000);
+  };
+
+  const handleCopyDetails = async () => {
+    const details = `Account Name: ${firstName} ${lastName}\nBank Name: ${bankName}\nAccount Number: ${accountNumber}`;
+    try {
+      await Clipboard.setStringAsync(details);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (err) {
+      console.error("Error copying account details:", err);
+    }
+    setCopiedDetails(true);
+    setTimeout(() => setCopiedDetails(false), 2000);
+  };
 
   const fmt = (n: number) =>
     `₦${n.toLocaleString("en-NG", { minimumFractionDigits: 2 })}`;
 
-  const handleCopy = () => {
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  // Animated Height for Drawer
+  const panY = useRef(new Animated.Value(0)).current;
+  const isExpandedRef = useRef(false);
+
+  // We can also toggle the drawer programmatically
+  const toggleDrawer = () => {
+    const nextState = !isExpandedRef.current;
+    isExpandedRef.current = nextState;
+    setIsExpanded(nextState);
+    Animated.spring(panY, {
+      toValue: nextState ? 265 : 0,
+      useNativeDriver: false,
+      friction: 8,
+      tension: 40,
+    }).start();
   };
 
+  // Configure PanResponder for drag to expand
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, gestureState) => {
+        // Capture only vertical drag movements
+        return Math.abs(gestureState.dy) > 5;
+      },
+      onPanResponderMove: (_, gestureState) => {
+        const startVal = isExpandedRef.current ? 265 : 0;
+        let target = startVal + gestureState.dy;
+        if (target < 0) target = 0;
+        if (target > 265) target = 265;
+        panY.setValue(target);
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        const startVal = isExpandedRef.current ? 265 : 0;
+        const finalVal = startVal + gestureState.dy;
+        
+        let shouldOpen = isExpandedRef.current;
+        if (gestureState.dy > 50 || gestureState.vy > 0.5) {
+          shouldOpen = true;
+        } else if (gestureState.dy < -50 || gestureState.vy < -0.5) {
+          shouldOpen = false;
+        } else {
+          shouldOpen = finalVal > 130;
+        }
+
+        isExpandedRef.current = shouldOpen;
+        setIsExpanded(shouldOpen);
+        
+        Animated.spring(panY, {
+          toValue: shouldOpen ? 265 : 0,
+          useNativeDriver: false,
+          friction: 8,
+          tension: 40,
+        }).start();
+      },
+    })
+  ).current;
+
+  // Space out account number for credit card visual
+  const formattedCardNumber = accountNumber !== "Pending..."
+    ? accountNumber.replace(/(\d{4}|\d{3})(?=\d)/g, "$1 ").trim()
+    : "Pending...";
+
+  const limitText = tier === "Tier 1" 
+    ? "Daily Limit: ₦50,000" 
+    : tier === "Tier 2" 
+    ? "Daily Limit: ₦200,000" 
+    : "Daily Limit: Unlimited";
+
   return (
-    <View style={hdr.wrapper}>
-      {/* Left: hamburger */}
-      <TouchableOpacity
-        style={hdr.menuBtn}
-        onPress={onOpenSidebar}
-        activeOpacity={0.7}
-      >
-        <View style={hdr.menuLine} />
-        <View style={[hdr.menuLine, { width: 13 }]} />
-        <View style={[hdr.menuLine, { width: 18 }]} />
-      </TouchableOpacity>
-
-      {/* Centre: balance / title */}
-      <TouchableOpacity
-        style={hdr.centre}
-        onPress={toggleBalance}
-        activeOpacity={0.8}
-      >
-        <Text style={hdr.balLabel}>
-          {sessionTitle ? sessionTitle : "Available balance"}
-        </Text>
-        <View style={hdr.balRow}>
-          <Text style={hdr.balAmount}>
-            {balanceHidden ? "₦ ••••••" : fmt(balance)}
-          </Text>
-          <Ionicons
-            name={balanceHidden ? "eye-off-outline" : "eye-outline"}
-            size={15}
-            color={Colors.textMuted}
-          />
-        </View>
-      </TouchableOpacity>
-
-      {/* Right: New Chat + account pill */}
-      <View style={hdr.right}>
+    <View style={hdr.container}>
+      <View style={hdr.wrapper}>
+        {/* Left: hamburger */}
         <TouchableOpacity
-          style={hdr.newChatBtn}
-          onPress={onNewChat}
-          activeOpacity={0.75}
+          style={hdr.menuBtn}
+          onPress={onOpenSidebar}
+          activeOpacity={0.7}
         >
-          <Ionicons name="create-outline" size={18} color={Colors.primary} />
+          <View style={hdr.menuLine} />
+          <View style={[hdr.menuLine, { width: 13 }]} />
+          <View style={[hdr.menuLine, { width: 18 }]} />
         </TouchableOpacity>
+
+        {/* Centre: balance / title */}
         <TouchableOpacity
-          style={hdr.accPill}
-          onPress={handleCopy}
-          activeOpacity={0.75}
+          style={hdr.centre}
+          onPress={toggleBalance}
+          activeOpacity={0.8}
         >
-          <Text style={hdr.accNum}>{copied ? "✓ Copied" : accountNumber}</Text>
-          <Text style={hdr.accBank}>{bankName}</Text>
+          <Text style={hdr.balLabel}>
+            {sessionTitle ? sessionTitle : "Available balance"}
+          </Text>
+          <View style={hdr.balRow}>
+            <Text style={hdr.balAmount}>
+              {balanceHidden ? "₦ ••••••" : fmt(balance)}
+            </Text>
+            <Ionicons
+              name={balanceHidden ? "eye-off-outline" : "eye-outline"}
+              size={15}
+              color={Colors.textMuted}
+            />
+          </View>
+        </TouchableOpacity>
+
+        {/* Right: New Chat + account pill */}
+        <View style={hdr.right}>
+          <TouchableOpacity
+            style={hdr.newChatBtn}
+            onPress={onNewChat}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="create-outline" size={18} color={Colors.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={hdr.accPill}
+            onPress={handleCopy}
+            activeOpacity={0.75}
+          >
+            <Text style={hdr.accNum}>{copied ? "✓ Copied" : accountNumber}</Text>
+            <Text style={hdr.accBank}>{bankName}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Account Info Dropdown Drawer (Top Sheet) */}
+      <Animated.View style={[hdr.drawer, { height: panY }]}>
+        <View style={hdr.drawerContent}>
+          {/* Card Container */}
+          <View style={hdr.card}>
+            <View style={hdr.cardHeader}>
+              <Text style={hdr.cardBankName}>{bankName.toUpperCase()}</Text>
+              <View style={hdr.tierBadge}>
+                <Text style={hdr.tierText}>{tier.toUpperCase()}</Text>
+              </View>
+            </View>
+
+            <View style={hdr.cardBalanceSection}>
+              <Text style={hdr.cardLabel}>ACCOUNT BALANCE</Text>
+              <Text style={hdr.cardBalanceAmount}>{fmt(balance)}</Text>
+            </View>
+            
+            <View style={hdr.cardMiddle}>
+              <Text style={hdr.cardNumber}>{formattedCardNumber}</Text>
+            </View>
+            
+            <View style={hdr.cardFooter}>
+              <View>
+                <Text style={hdr.cardLabel}>ACCOUNT HOLDER</Text>
+                <Text style={hdr.cardHolderName}>
+                  {firstName && lastName ? `${firstName} ${lastName}` : "Valued Customer"}
+                </Text>
+              </View>
+              <TouchableOpacity style={hdr.cardCopyBtn} onPress={handleCopy} activeOpacity={0.7}>
+                <Ionicons name="copy-outline" size={13} color={Colors.accent} />
+                <Text style={hdr.cardCopyText}>{copiedCard ? "Copied" : "Copy"}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Action Row */}
+          <View style={hdr.actionRow}>
+            <Text style={hdr.limitText}>{limitText}</Text>
+            <TouchableOpacity style={hdr.shareBtn} onPress={handleCopyDetails} activeOpacity={0.7}>
+              <Ionicons name="copy-outline" size={13} color={Colors.primary} />
+              <Text style={hdr.shareBtnText}>{copiedDetails ? "Copied Details!" : "Copy Full Details"}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Animated.View>
+
+      {/* Pull-down Drag Handle */}
+      <View style={hdr.handleWrap} {...panResponder.panHandlers}>
+        <TouchableOpacity onPress={toggleDrawer} style={hdr.handlePressable} activeOpacity={0.8}>
+          <View style={hdr.handleLine} />
+          <Ionicons 
+            name={isExpanded ? "chevron-up" : "chevron-down"} 
+            size={11} 
+            color={Colors.textMuted} 
+            style={{ marginTop: 1 }}
+          />
         </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-const hdr = StyleSheet.create({
-  wrapper: {
+function getHdr(colors: any) {
+  return StyleSheet.create({
+    container: {
+      zIndex: 10,
+      backgroundColor: colors.bg,
+    },
+    wrapper: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      backgroundColor: colors.bg,
+      gap: 8,
+    },
+    menuBtn: {
+      width: 36,
+      height: 36,
+      justifyContent: "center",
+      alignItems: "flex-start",
+      gap: 4,
+      paddingLeft: 2,
+      flexShrink: 0,
+    },
+    menuLine: {
+      height: 2,
+      width: 18,
+      borderRadius: 2,
+      backgroundColor: colors.textPrimary,
+    },
+    centre: { flex: 1, alignItems: "center" },
+    balLabel: {
+      fontSize: 10,
+      color: colors.textMuted,
+      fontWeight: "600",
+      letterSpacing: 0.4,
+      textTransform: "uppercase",
+    },
+    balRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+    balAmount: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.textPrimary,
+      letterSpacing: -0.4,
+    },
+    right: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
+    newChatBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 12,
+      backgroundColor: colors.primarySurface,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    accPill: {
+      backgroundColor: colors.primaryMuted,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: colors.borderMedium,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      alignItems: "center",
+      justifyContent: "center",
+      minWidth: 100,
+    },
+    accNum: { 
+      fontSize: 13, 
+      fontWeight: "800", 
+      color: colors.primary,
+      letterSpacing: 0.2,
+    },
+    accBank: { 
+      fontSize: 10.5, 
+      fontWeight: "800",
+      color: colors.textSecondary, 
+      textTransform: "uppercase",
+      marginTop: 2, 
+    },
+    drawer: {
+      overflow: "hidden",
+      backgroundColor: colors.bg,
+    },
+    drawerContent: {
+      paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 15,
+    gap: 12,
+  },
+  card: {
+    width: "100%",
+    borderRadius: 16,
+    padding: 16,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    elevation: 4,
+    gap: 12,
+  },
+  cardHeader: {
     flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-    backgroundColor: Colors.bg,
-    gap: 8,
   },
-  menuBtn: {
-    width: 36,
-    height: 36,
-    justifyContent: "center",
-    alignItems: "flex-start",
-    gap: 4,
-    paddingLeft: 2,
-    flexShrink: 0,
-  },
-  menuLine: {
-    height: 2,
-    width: 18,
-    borderRadius: 2,
-    backgroundColor: Colors.textPrimary,
-  },
-  centre: { flex: 1, alignItems: "center" },
-  balLabel: {
-    fontSize: 10,
-    color: Colors.textMuted,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  balRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
-  balAmount: {
-    fontSize: 16,
+  cardBankName: {
+    color: colors.white,
+    fontSize: 13,
     fontWeight: "800",
-    color: Colors.textPrimary,
-    letterSpacing: -0.4,
+    letterSpacing: 1,
   },
-  right: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
-  newChatBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: Colors.primarySurface,
-    justifyContent: "center",
+  tierBadge: {
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  tierText: {
+    color: colors.white,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  cardBalanceSection: {
+    marginTop: 4,
+  },
+  cardBalanceAmount: {
+    color: colors.white,
+    fontSize: 22,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  cardMiddle: {
+    paddingVertical: 6,
     alignItems: "center",
   },
-  accPill: {
-    backgroundColor: Colors.bgSurface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+  cardNumber: {
+    color: colors.white,
+    fontSize: 20,
+    fontWeight: "800",
+    letterSpacing: 2,
+  },
+  cardFooter: {
+    flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "flex-end",
   },
-  accNum: { fontSize: 10, fontWeight: "700", color: Colors.textPrimary },
-  accBank: { fontSize: 9, color: Colors.textMuted, marginTop: 1 },
+  cardLabel: {
+    color: "rgba(255, 255, 255, 0.6)",
+    fontSize: 9,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  cardHolderName: {
+    color: colors.white,
+    fontSize: 14,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  cardCopyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    gap: 4,
+  },
+  cardCopyText: {
+    color: colors.white,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  actionRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 4,
+    marginTop: 2,
+  },
+  limitText: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontWeight: "600",
+  },
+  shareBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: colors.primarySurface,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  shareBtnText: {
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  handleWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.bg,
+    height: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  handlePressable: {
+    width: "100%",
+    alignItems: "center",
+    paddingVertical: 2,
+  },
+  handleLine: {
+    width: 32,
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: colors.borderMedium,
+  },
 });
+}
 
 // ─────────────────────────────────────────────
 // USER BUBBLE
@@ -206,6 +528,9 @@ function UserBubble({
   timestamp: string;
   onCopy?: (text: string) => void;
 }) {
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
+
   return (
     <View style={bbl.userOuter}>
       <TouchableOpacity
@@ -232,6 +557,9 @@ function AIBubble({
   timestamp: string;
   onCopy?: (text: string) => void;
 }) {
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
+
   return (
     <View style={bbl.aiOuter}>
       <AppLogo size={28} />
@@ -260,6 +588,8 @@ function InsightBubble({
   data?: any;
   onCopy?: (text: string) => void;
 }) {
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
   const summary = data?.summary ?? text;
   return (
     <View style={bbl.aiOuter}>
@@ -297,6 +627,8 @@ function TransferBubble({
   data?: any;
   onCopy?: (text: string) => void;
 }) {
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
   const recipient = data?.recipient?.name ?? data?.recipient_name ?? data?.recipientName ?? "Recipient";
   const bank = data?.recipient?.bankName ?? data?.bank_name ?? data?.bankName ?? "Bank";
   const accountNumber =
@@ -370,6 +702,10 @@ function TransferConfirmationBubble({
       ? `₦${data.total.toLocaleString("en-NG")}`
       : null;
 
+  const { colors } = useTheme();
+  const confirmStyles = React.useMemo(() => getConfirmStyles(colors), [colors]);
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
+
   const isDisabled = isProcessing || isConfirmed;
 
   return (
@@ -382,7 +718,7 @@ function TransferConfirmationBubble({
           style={[
             bbl.aiBubble,
             bbl.cardBubble,
-            { borderColor: isConfirmed ? "#00E5A0" : Colors.primary },
+            { borderColor: isConfirmed ? "#00E5A0" : colors.primary },
           ]}
         >
           <Text style={bbl.cardTitle}>
@@ -397,7 +733,7 @@ function TransferConfirmationBubble({
             <Text
               style={[
                 bbl.cardMeta,
-                { fontWeight: "700", color: Colors.textPrimary },
+                { fontWeight: "700", color: colors.textPrimary },
               ]}
             >
               Total: {total}
@@ -417,7 +753,7 @@ function TransferConfirmationBubble({
               <Ionicons
                 name="close-circle-outline"
                 size={16}
-                color={Colors.textMuted}
+                color={colors.textMuted}
               />
               <Text style={confirmStyles.cancelText}>Cancel</Text>
             </TouchableOpacity>
@@ -490,6 +826,8 @@ function TransferResultBubble({
     typeof data?.balance_after === "number"
       ? `₦${data.balance_after.toLocaleString("en-NG", { minimumFractionDigits: 2 })}`
       : null;
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
 
   return (
     <View style={bbl.aiOuter}>
@@ -543,134 +881,142 @@ function TransferResultBubble({
   );
 }
 
-const confirmStyles = StyleSheet.create({
-  btnRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 14,
-  },
-  cancelBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.bgSurface,
-  },
-  cancelText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: Colors.textMuted,
-  },
-  confirmBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-  },
-  confirmText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: Colors.white,
-  },
-  disabledBtn: {
-    opacity: 0.6,
-  },
-});
+function getConfirmStyles(colors: any) {
+  return StyleSheet.create({
+    btnRow: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 14,
+    },
+    cancelBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+      paddingVertical: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.bgSurface,
+    },
+    cancelText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.textMuted,
+    },
+    confirmBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.primary,
+    },
+    confirmText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.white,
+    },
+    disabledBtn: {
+      opacity: 0.6,
+    },
+  });
+}
 
-const bbl = StyleSheet.create({
-  userOuter: { alignItems: "flex-end", paddingHorizontal: 16, marginBottom: 2 },
-  userBubble: {
-    maxWidth: width * 0.74,
-    backgroundColor: Colors.primary,
-    borderRadius: 20,
-    borderBottomRightRadius: 5,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-  },
-  userText: {
-    color: Colors.white,
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: "500",
-  },
+function getBbl(colors: any) {
+  return StyleSheet.create({
+    userOuter: { alignItems: "flex-end", paddingHorizontal: 16, marginBottom: 2 },
+    userBubble: {
+      maxWidth: width * 0.74,
+      backgroundColor: colors.bubbleUser,
+      borderRadius: 20,
+      borderBottomRightRadius: 5,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+    },
+    userText: {
+      color: colors.white,
+      fontSize: 15,
+      lineHeight: 22,
+      fontWeight: "500",
+    },
 
-  aiOuter: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    paddingHorizontal: 16,
-    marginBottom: 2,
-    gap: 8,
-  },
-  aiMark: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    backgroundColor: Colors.primary,
-    justifyContent: "center",
-    alignItems: "center",
-    flexShrink: 0,
-  },
-  aiMarkText: { fontSize: 12, fontWeight: "800", color: Colors.accent },
-  aiBubble: {
-    maxWidth: width * 0.74,
-    backgroundColor: Colors.bgMuted,
-    borderRadius: 20,
-    borderBottomLeftRadius: 5,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-  },
-  cardBubble: {
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingVertical: 14,
-  },
-  aiText: {
-    color: Colors.textPrimary,
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: "400",
-  },
-  cardTitle: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.8,
-    marginBottom: 6,
-  },
-  cardLine: {
-    color: Colors.textPrimary,
-    fontSize: 15,
-    fontWeight: "700",
-    marginBottom: 2,
-  },
-  cardMeta: {
-    color: Colors.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  cardAmount: {
-    color: Colors.primary,
-    fontSize: 18,
-    fontWeight: "800",
-    marginTop: 8,
-  },
-  ts: { fontSize: 10, color: Colors.textMuted, marginTop: 4 },
-});
+    aiOuter: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      paddingHorizontal: 16,
+      marginBottom: 2,
+      gap: 8,
+    },
+    aiMark: {
+      width: 28,
+      height: 28,
+      borderRadius: 9,
+      backgroundColor: colors.primary,
+      justifyContent: "center",
+      alignItems: "center",
+      flexShrink: 0,
+    },
+    aiMarkText: { fontSize: 12, fontWeight: "800", color: colors.accent },
+    aiBubble: {
+      maxWidth: width * 0.74,
+      backgroundColor: colors.bubbleAI,
+      borderRadius: 20,
+      borderBottomLeftRadius: 5,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+    },
+    cardBubble: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 14,
+    },
+    aiText: {
+      color: colors.textPrimary,
+      fontSize: 15,
+      lineHeight: 22,
+      fontWeight: "400",
+    },
+    cardTitle: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontWeight: "700",
+      textTransform: "uppercase",
+      letterSpacing: 0.8,
+      marginBottom: 6,
+    },
+    cardLine: {
+      color: colors.textPrimary,
+      fontSize: 15,
+      fontWeight: "700",
+      marginBottom: 2,
+    },
+    cardMeta: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    cardAmount: {
+      color: colors.primary,
+      fontSize: 18,
+      fontWeight: "800",
+      marginTop: 8,
+    },
+    ts: { fontSize: 10, color: colors.textMuted, marginTop: 4 },
+  });
+}
 
 // ─────────────────────────────────────────────
 // TYPING INDICATOR
 // ─────────────────────────────────────────────
 function TypingIndicator() {
+  const { colors } = useTheme();
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
+  const typ = React.useMemo(() => getTyp(colors), [colors]);
+
   const dots = [
     useRef(new Animated.Value(0)).current,
     useRef(new Animated.Value(0)).current,
@@ -717,42 +1063,23 @@ function TypingIndicator() {
   );
 }
 
-const typ = StyleSheet.create({
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.textMuted,
-  },
-});
+function getTyp(colors: any) {
+  return StyleSheet.create({
+    dot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.textMuted,
+    },
+  });
+}
 
 // ─────────────────────────────────────────────
 // COMPOSER
 // ─────────────────────────────────────────────
 // ─────────────────────────────────────────────
-// BANK SELECTION (Redesigned — colorful cards)
+// BANK SELECTION (Redesigned — unified premium cards)
 // ─────────────────────────────────────────────
-
-// Brand-inspired color palette for each bank
-const BANK_BRAND_COLORS: Record<string, { bg: string; text: string; accent: string }> = {
-  OPay: { bg: "#E8F9EE", text: "#1A8D48", accent: "#2DB966" },
-  Moniepoint: { bg: "#E6F0FF", text: "#1A4DAA", accent: "#2B6CD4" },
-  PalmPay: { bg: "#FFF0E6", text: "#B85C1A", accent: "#E07628" },
-  GTBank: { bg: "#FFF3E0", text: "#C65D00", accent: "#FF8F00" },
-  "Access Bank": { bg: "#FCE4EC", text: "#AD1457", accent: "#E91E63" },
-  "Zenith Bank": { bg: "#FFEBEE", text: "#B71C1C", accent: "#E53935" },
-  "United Bank For Africa": { bg: "#FFF3E0", text: "#BF360C", accent: "#E64A19" },
-  "First Bank": { bg: "#E3F2FD", text: "#0D47A1", accent: "#1976D2" },
-  "Kuda Bank": { bg: "#F3E5F5", text: "#6A1B9A", accent: "#9C27B0" },
-  "Wema Bank (ALAT)": { bg: "#FCE4EC", text: "#880E4F", accent: "#C2185B" },
-  "Fidelity Bank": { bg: "#E8F5E9", text: "#1B5E20", accent: "#388E3C" },
-  "Stanbic IBTC": { bg: "#E3F2FD", text: "#01579B", accent: "#0288D1" },
-};
-
-const FALLBACK_BANK_COLOR = { bg: Colors.primaryMuted, text: Colors.primary, accent: Colors.primaryLight };
-
-const getBankColor = (name: string) =>
-  BANK_BRAND_COLORS[name] ?? FALLBACK_BANK_COLOR;
 
 const getBankInitials = (name: string) => {
   const words = name.replace(/[()]/g, "").split(/\s+/);
@@ -790,6 +1117,10 @@ function BankSelectionBubble({
 }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+
+  const { colors } = useTheme();
+  const bankSelStyles = React.useMemo(() => getBankSelStyles(colors), [colors]);
+  const bbl = React.useMemo(() => getBbl(colors), [colors]);
 
   const attemptedBank = data?.attempted_bank || data?.bank_name || "";
   const bankList = data?.popular_banks || POPULAR_BANKS;
@@ -875,30 +1206,18 @@ function BankSelectionBubble({
               {filteredBanks.length > 0 ? (
                 <View style={bankSelStyles.grid}>
                   {filteredBanks.map((bank: any) => {
-                    const colors = getBankColor(bank.name);
                     const initials = getBankInitials(bank.name);
                     return (
                       <TouchableOpacity
                         key={bank.name}
-                        style={[
-                          bankSelStyles.card,
-                          { backgroundColor: colors.bg, borderColor: colors.accent + "40" },
-                        ]}
+                        style={bankSelStyles.card}
                         onPress={() => handleSelect(bank.name)}
                         activeOpacity={0.65}
                       >
-                        <View
-                          style={[
-                            bankSelStyles.cardAvatar,
-                            { backgroundColor: colors.accent },
-                          ]}
-                        >
+                        <View style={bankSelStyles.cardAvatar}>
                           <Text style={bankSelStyles.cardAvatarText}>{initials}</Text>
                         </View>
-                        <Text
-                          style={[bankSelStyles.cardName, { color: colors.text }]}
-                          numberOfLines={1}
-                        >
+                        <Text style={bankSelStyles.cardName} numberOfLines={1}>
                           {bank.name}
                         </Text>
                       </TouchableOpacity>
@@ -914,7 +1233,7 @@ function BankSelectionBubble({
                     color={Colors.textMuted}
                   />
                   <Text style={bankSelStyles.emptyText}>
-                    No bank found for "{search}"
+                    {`No bank found for "${search}"`}
                   </Text>
                   <Text style={bankSelStyles.emptyHint}>
                     Try a different spelling
@@ -926,40 +1245,22 @@ function BankSelectionBubble({
             /* Selected state — show the chosen bank card prominently */
             <View style={bankSelStyles.selectedWrap}>
               {(() => {
-                const colors = getBankColor(selected);
                 const initials = getBankInitials(selected);
                 return (
-                  <View
-                    style={[
-                      bankSelStyles.selectedCard,
-                      { backgroundColor: colors.bg, borderColor: colors.accent },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        bankSelStyles.selectedAvatar,
-                        { backgroundColor: colors.accent },
-                      ]}
-                    >
+                  <View style={bankSelStyles.selectedCard}>
+                    <View style={bankSelStyles.selectedAvatar}>
                       <Text style={bankSelStyles.selectedAvatarText}>
                         {initials}
                       </Text>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text
-                        style={[bankSelStyles.selectedName, { color: colors.text }]}
-                      >
+                      <Text style={bankSelStyles.selectedName}>
                         {selected}
                       </Text>
                       <Text style={bankSelStyles.selectedHint}>Recipient bank</Text>
                     </View>
-                    <View
-                      style={[
-                        bankSelStyles.selectedCheck,
-                        { backgroundColor: colors.accent },
-                      ]}
-                    >
-                      <Ionicons name="checkmark" size={14} color="#fff" />
+                    <View style={bankSelStyles.selectedCheck}>
+                      <Ionicons name="checkmark" size={14} color={Colors.primary} />
                     </View>
                   </View>
                 );
@@ -973,187 +1274,198 @@ function BankSelectionBubble({
   );
 }
 
-const bankSelStyles = StyleSheet.create({
-  // Header
-  header: {
-    marginBottom: 8,
-    marginTop: -2,
-  },
-  headerAccent: {
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: Colors.accent,
-    width: 40,
-    marginBottom: 10,
-  },
-  headerContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  headerIconWrap: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    backgroundColor: Colors.primary,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  headerTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: Colors.primary,
-    letterSpacing: 0.3,
-  },
+function getBankSelStyles(colors: any) {
+  return StyleSheet.create({
+    // Header
+    header: {
+      marginBottom: 8,
+      marginTop: -2,
+    },
+    headerAccent: {
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: colors.accent,
+      width: 40,
+      marginBottom: 10,
+    },
+    headerContent: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    headerIconWrap: {
+      width: 26,
+      height: 26,
+      borderRadius: 8,
+      backgroundColor: colors.primary,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    headerTitle: {
+      fontSize: 14,
+      fontWeight: "800",
+      color: colors.primary,
+      letterSpacing: 0.3,
+    },
 
-  // Subtitle
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-    marginBottom: 12,
-  },
+    // Subtitle
+    subtitle: {
+      fontSize: 14,
+      color: colors.textSecondary,
+      lineHeight: 20,
+      marginBottom: 12,
+    },
 
-  // Search
-  searchWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.bg,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.primary + "30",
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    marginBottom: 12,
-    gap: 4,
-  },
-  searchIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: Colors.primaryMuted,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.textPrimary,
-    fontWeight: "500",
-    paddingVertical: 6,
-  },
-  clearBtn: {
-    padding: 6,
-  },
+    // Search
+    searchWrap: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: colors.primary + "30",
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+      marginBottom: 12,
+      gap: 4,
+    },
+    searchIconWrap: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: colors.primaryMuted,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: colors.textPrimary,
+      fontWeight: "500",
+      paddingVertical: 6,
+    },
+    clearBtn: {
+      padding: 6,
+    },
 
-  // Section label
-  sectionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginBottom: 8,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: Colors.textMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.8,
-  },
+    // Section label
+    sectionRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      marginBottom: 8,
+    },
+    sectionLabel: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.textMuted,
+      textTransform: "uppercase",
+      letterSpacing: 0.8,
+    },
 
-  // 2-Column grid
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  card: {
-    width: "47.5%" as any,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  cardAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  cardAvatarText: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: "#FFFFFF",
-    letterSpacing: 0.3,
-  },
-  cardName: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: "700",
-  },
+    // 2-Column grid
+    grid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    card: {
+      width: "47.5%" as any,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      backgroundColor: colors.bgInput,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+    },
+    cardAvatar: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: colors.primarySurface,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    cardAvatarText: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: colors.primary,
+      letterSpacing: 0.3,
+    },
+    cardName: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.textPrimary,
+    },
 
-  // Empty state
-  emptyState: {
-    alignItems: "center",
-    paddingVertical: 20,
-    gap: 6,
-  },
-  emptyText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: Colors.textSecondary,
-  },
-  emptyHint: {
-    fontSize: 12,
-    color: Colors.textMuted,
-  },
+    // Empty state
+    emptyState: {
+      alignItems: "center",
+      paddingVertical: 20,
+      gap: 6,
+    },
+    emptyText: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: colors.textSecondary,
+    },
+    emptyHint: {
+      fontSize: 12,
+      color: colors.textMuted,
+    },
 
-  // Selected state
-  selectedWrap: {
-    marginTop: 4,
-  },
-  selectedCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  selectedAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  selectedAvatarText: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: "#FFFFFF",
-  },
-  selectedName: {
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  selectedHint: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
-  selectedCheck: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-});
+    // Selected state
+    selectedWrap: {
+      marginTop: 4,
+    },
+    selectedCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      borderRadius: 16,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      backgroundColor: colors.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 14,
+    },
+    selectedAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: "rgba(255, 255, 255, 0.2)",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    selectedAvatarText: {
+      fontSize: 15,
+      fontWeight: "800",
+      color: colors.white,
+    },
+    selectedName: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.white,
+    },
+    selectedHint: {
+      fontSize: 11,
+      color: "rgba(255, 255, 255, 0.7)",
+      marginTop: 2,
+    },
+    selectedCheck: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: colors.accent,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+  });
+}
 
 const COMMON_PHRASES = [
   "Send 3k to 9153065907 OPAY...",
@@ -1222,6 +1534,9 @@ function Composer({
   onChangeText: (v: string) => void;
   onSend: () => void;
 }) {
+  const { colors } = useTheme();
+  const cmp = React.useMemo(() => getCmp(colors), [colors]);
+
   const [focused, setFocused] = useState(false);
   const hasText = value.trim().length > 0;
   const animatedPlaceholder = useAnimatedPlaceholder(!value && !focused);
@@ -1230,7 +1545,7 @@ function Composer({
     <View style={cmp.outer}>
       <View style={[cmp.row, focused && cmp.rowFocused]}>
         <TouchableOpacity style={cmp.iconBtn}>
-          <Ionicons name="camera-outline" size={20} color={Colors.textMuted} />
+          <Ionicons name="camera-outline" size={20} color={colors.textMuted} />
         </TouchableOpacity>
         <TextInput
           style={cmp.input}
@@ -1241,14 +1556,14 @@ function Composer({
               ? "Type your prompt..."
               : animatedPlaceholder || "Send money, ask anything…"
           }
-          placeholderTextColor={Colors.textMuted}
+          placeholderTextColor={colors.textMuted}
           multiline
           maxLength={400}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
         <TouchableOpacity style={cmp.iconBtn}>
-          <Ionicons name="mic-outline" size={20} color={Colors.textMuted} />
+          <Ionicons name="mic-outline" size={20} color={colors.textMuted} />
         </TouchableOpacity>
         <TouchableOpacity
           style={[cmp.sendBtn, hasText && cmp.sendBtnActive]}
@@ -1259,7 +1574,7 @@ function Composer({
           <Ionicons
             name="arrow-up"
             size={18}
-            color={hasText ? Colors.white : Colors.textMuted}
+            color={hasText ? colors.white : colors.textMuted}
           />
         </TouchableOpacity>
       </View>
@@ -1267,45 +1582,63 @@ function Composer({
   );
 }
 
-const cmp = StyleSheet.create({
-  outer: { paddingHorizontal: 12, paddingVertical: 8 },
-  row: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    backgroundColor: Colors.bgInput,
-    borderRadius: 100,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    gap: 2,
-  },
-  rowFocused: { borderColor: Colors.primary },
-  iconBtn: {
-    width: 36,
-    height: 36,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  input: {
-    flex: 1,
-    fontSize: 15,
-    color: Colors.textPrimary,
-    fontWeight: "500",
-    maxHeight: 100,
-    paddingVertical: 6,
-    lineHeight: 21,
-  },
-  sendBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.bgSurface,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  sendBtnActive: { backgroundColor: Colors.primary },
-});
+function getCmp(colors: any) {
+  return StyleSheet.create({
+    outer: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.bg },
+    row: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      backgroundColor: colors.bgInput,
+      borderRadius: 100,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      gap: 2,
+    },
+    rowFocused: { borderColor: colors.primary },
+    iconBtn: {
+      width: 36,
+      height: 36,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    input: {
+      flex: 1,
+      fontSize: 15,
+      color: colors.textPrimary,
+      fontWeight: "500",
+      maxHeight: 100,
+      paddingVertical: 6,
+      lineHeight: 21,
+    },
+    sendBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.bgSurface,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    sendBtnActive: { backgroundColor: colors.primary },
+  });
+}
+
+function getMain(colors: any) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    flex: { flex: 1 },
+    listContent: { paddingTop: 16, paddingBottom: 8 },
+    composerWrap: { backgroundColor: colors.bg },
+    loadingWrap: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+      gap: 8,
+    },
+    loadingText: { fontSize: 13, color: colors.textMuted },
+  });
+}
 
 // ─────────────────────────────────────────────
 // MAIN SCREEN
@@ -1313,6 +1646,8 @@ const cmp = StyleSheet.create({
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { user, profile, refreshProfile } = useAuth();
+  const { colors, theme } = useTheme();
+  const main = React.useMemo(() => getMain(colors), [colors]);
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [sessionTitle, setSessionTitle] = useState<string | null>(null);
@@ -1376,11 +1711,8 @@ export default function ChatScreen() {
       console.log("[EXPO LOG][CHAT] Holding message — copying to clipboard:", text.slice(0, 40));
       let copied = false;
       try {
-        const Clipboard = require("expo-clipboard");
-        if (Clipboard && typeof Clipboard.setStringAsync === "function") {
-          await Clipboard.setStringAsync(text);
-          copied = true;
-        }
+        await Clipboard.setStringAsync(text);
+        copied = true;
       } catch (e) {}
 
       if (!copied && typeof navigator !== "undefined" && navigator.clipboard) {
@@ -1428,14 +1760,32 @@ export default function ChatScreen() {
     };
   }, [profile]);
 
-  // Load active session messages from Supabase
+  // Load active session messages with SQLite cache fallback
   const loadSessionMessages = useCallback(
     async (sessionId: string, options?: { showLoading?: boolean }) => {
       if (!user) return;
       const showLoading = options?.showLoading ?? true;
       if (showLoading) setIsLoadingMessages(true);
 
-      // Fetch session details
+      const cacheRepo = new CacheRepository();
+
+      // 1. Load cached messages first for immediate rendering
+      const cached = await cacheRepo.getCachedMessages(sessionId);
+      if (cached.length > 0) {
+        const formatted: ChatMessageItem[] = cached.map((m) => ({
+          id: m.id,
+          role: m.role,
+          type: m.type || 'text',
+          content: m.content,
+          data: m.data,
+          created_at: m.created_at,
+          timestamp: formatTs(m.created_at),
+        }));
+        setMessages(formatted);
+        if (showLoading) setIsLoadingMessages(false);
+      }
+
+      // 2. Fetch session details & fresh messages
       const { data: sessionData } = await supabase
         .from("chat_sessions")
         .select("title")
@@ -1446,7 +1796,6 @@ export default function ChatScreen() {
         setSessionTitle(sessionData.title);
       }
 
-      // Fetch messages for this session
       const { data: msgData } = await supabase
         .from("ai_messages")
         .select("*")
@@ -1465,7 +1814,20 @@ export default function ChatScreen() {
           timestamp: formatTs(m.created_at),
         }));
         setMessages(formatted);
-      } else {
+        // 3. Cache fresh messages into SQLite
+        await cacheRepo.cacheMessages(
+          sessionId,
+          user.id,
+          msgData.map((m: any) => ({
+            id: m.id,
+            role: m.role,
+            type: m.type || 'text',
+            content: m.content,
+            data: m.data,
+            created_at: m.created_at,
+          }))
+        );
+      } else if (cached.length === 0) {
         setMessages([]);
       }
 
@@ -1972,7 +2334,7 @@ export default function ChatScreen() {
 
   return (
     <View style={[main.container, { paddingTop: insets.top }]}>
-      <StatusBar barStyle="dark-content" backgroundColor={Colors.bg} />
+      <StatusBar barStyle={theme === "dark" ? "light-content" : "dark-content"} backgroundColor={colors.bg} />
       <CopiedToast
         visible={copiedToastVisible}
         message="Copied!"
@@ -1993,7 +2355,7 @@ export default function ChatScreen() {
       >
         {isLoadingMessages ? (
           <View style={main.loadingWrap}>
-            <ActivityIndicator size="small" color={Colors.primary} />
+            <ActivityIndicator size="small" color={colors.primary} />
             <Text style={main.loadingText}>Loading conversation...</Text>
           </View>
         ) : (
@@ -2011,8 +2373,8 @@ export default function ChatScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={handleRefresh}
-                tintColor={Colors.primary}
-                colors={[Colors.primary]}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
               />
             }
             ListFooterComponent={
@@ -2076,16 +2438,3 @@ export default function ChatScreen() {
   );
 }
 
-const main = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bg },
-  flex: { flex: 1 },
-  listContent: { paddingTop: 16, paddingBottom: 8 },
-  composerWrap: { backgroundColor: Colors.bg },
-  loadingWrap: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 8,
-  },
-  loadingText: { fontSize: 13, color: Colors.textMuted },
-});

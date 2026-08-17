@@ -1,10 +1,11 @@
 import { Stack } from 'expo-router';
-import { Colors } from '@/constants/colors';
 import { useAuth } from '@/lib/auth-context';
+import { useTheme } from '@/lib/theme-context';
 import AppLoadingSkeleton from '@/components/app-loading-skeleton';
 
 export default function AppLayout() {
   const { profile } = useAuth();
+  const { colors } = useTheme();
 
   if (profile === null) {
     return <AppLoadingSkeleton />;
@@ -14,7 +15,7 @@ export default function AppLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: Colors.bg },
+        contentStyle: { backgroundColor: colors.bg },
       }}
     />
   );

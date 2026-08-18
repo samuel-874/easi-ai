@@ -123,7 +123,7 @@ export function VoiceMessageBubble({
               </Text>
               <View style={styles.micTag}>
                 <Ionicons name="mic" size={11} color="rgba(255,255,255,0.85)" />
-                <Text style={styles.micTagText}>Voice Note</Text>
+                <Text style={styles.micTagText}>Voice Transfer</Text>
               </View>
             </View>
           </View>

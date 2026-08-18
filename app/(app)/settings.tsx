@@ -9,6 +9,7 @@ import {
 import { AppTheme, SettingsService } from "@/lib/services/settings-service";
 import { supabase } from "@/lib/supabase";
 import { useTheme } from "@/lib/theme-context";
+import { useProductTour } from "@/lib/product-tour-context";
 import { useToast } from "@/lib/toast-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -39,6 +40,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { user, profile, updatePin, refreshProfile } = useAuth();
   const { theme, resolvedTheme, colors, setTheme } = useTheme();
+  const { openTour } = useProductTour();
   const toast = useToast();
 
   const [settingsService] = useState(() => new SettingsService());
@@ -330,6 +332,30 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+        </View>
+
+        {/* SECTION: HELP & APP GUIDES */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>Help & Feature Guides</Text>
+        <View style={[styles.card, { backgroundColor: colors.bgCard, borderColor: colors.border }]}>
+          <Pressable
+            style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              openTour(0);
+            }}
+            android_ripple={{ color: colors.primaryMuted }}
+          >
+            <View style={[styles.rowIcon, { backgroundColor: colors.primaryMuted }]}>
+              <Ionicons name="sparkles-outline" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.rowBody}>
+              <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>Replay App Feature Tour</Text>
+              <Text style={[styles.rowSub, { color: colors.textSecondary }]}>
+                Walk through account copy, conversational transfers, voice, and camera OCR
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
         </View>
       </ScrollView>
 

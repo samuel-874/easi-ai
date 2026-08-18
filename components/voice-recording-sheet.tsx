@@ -419,7 +419,7 @@ export function VoiceRecordingSheet({
               onPress={handleSend}
               activeOpacity={0.8}
             >
-              <Text style={styles.sendBtnText}>Send Voice Note</Text>
+              <Text style={styles.sendBtnText}>Send Voice Transfer</Text>
               <Ionicons name="arrow-up" size={18} color={colors.white} />
             </TouchableOpacity>
           </View>

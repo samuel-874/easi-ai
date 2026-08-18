@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme-context';
 import { useAuth } from '@/lib/auth-context';
+import { useProductTour } from '@/lib/product-tour-context';
 import { supabase } from '@/lib/supabase';
 import { clearBiometricCredentials } from '@/lib/biometrics';
 import { CacheRepository } from '@/lib/repositories/cache-repository';
@@ -77,6 +78,7 @@ export default function Sidebar({
   const insets = useSafeAreaInsets();
   const { user, profile, signOut } = useAuth();
   const { colors } = useTheme();
+  const { openTour } = useProductTour();
 
   const slideX = useRef(new Animated.Value(-SIDEBAR_WIDTH)).current;
   const overlayOpacity = useRef(new Animated.Value(0)).current;
@@ -230,6 +232,7 @@ export default function Sidebar({
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={[styles.footerDivider, { backgroundColor: colors.border }]} />
           {[
+            { icon: 'sparkles-outline', label: 'App Feature Tour', danger: false },
             { icon: 'settings-outline', label: 'Settings', danger: false },
             { icon: 'help-circle-outline', label: 'Help & Support', danger: false },
             { icon: 'log-out-outline', label: 'Sign Out', danger: true },
@@ -243,6 +246,9 @@ export default function Sidebar({
                   handleSignOut();
                 } else if (item.label === 'Settings') {
                   handleSettingsPress();
+                } else if (item.label === 'App Feature Tour') {
+                  onClose();
+                  setTimeout(() => openTour(0), 260);
                 }
               }}
             >

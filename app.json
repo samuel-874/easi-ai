@@ -69,7 +69,9 @@
           "cameraPermission": "Allow Easi AI to use your camera to scan account numbers and payment receipts."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-asset",
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

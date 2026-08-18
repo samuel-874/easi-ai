@@ -8,6 +8,7 @@ import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { ThemeProvider, useTheme } from '@/lib/theme-context';
 import { ToastProvider } from '@/lib/toast-context';
+import { ProductTourProvider } from '@/lib/product-tour-context';
 import PinSetupModal from '@/components/pin-setup-modal';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import * as NavigationBar from 'expo-navigation-bar';
@@ -90,11 +91,13 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <ThemeProvider>
           <AuthProvider>
-            <ToastProvider>
-              <BottomSheetModalProvider>
-                <MainLayout />
-              </BottomSheetModalProvider>
-            </ToastProvider>
+            <ProductTourProvider>
+              <ToastProvider>
+                <BottomSheetModalProvider>
+                  <MainLayout />
+                </BottomSheetModalProvider>
+              </ToastProvider>
+            </ProductTourProvider>
           </AuthProvider>
         </ThemeProvider>
       </SafeAreaProvider>

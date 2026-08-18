@@ -385,9 +385,10 @@ export default function ImageAccountResolutionModal({
 
     if (isInsufficient) {
       const feePhrase = stampDuty > 0 ? `including the ₦${totalFee} fee & stamp duty` : `including the ₦${totalFee} fee`;
+      const nameGreeting = profile?.first_name ? `Ah, ${profile.first_name}, ` : "Ah, ";
       Alert.alert(
         "Insufficient Balance",
-        `Your balance isn't quite enough to send ₦${numAmount.toLocaleString("en-NG")} to ${recipientName} — you're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
+        `${nameGreeting}your balance isn't quite enough to send ₦${numAmount.toLocaleString("en-NG")} to ${recipientName}. You're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
         [{ text: "OK", style: "default" }]
       );
       return;

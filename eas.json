@@ -21,11 +21,14 @@
     "preview": {
       "node": "22.13.0",
       "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EAS_BUILD_NPM_INSTALL_COMMAND": "npm install --include=dev",
         "EXPO_PUBLIC_SUPABASE_URL": "https://weghnuzyedsfmysuvnrv.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndlZ2hudXp5ZWRzZm15c3V2bnJ2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUyNjM5MzIsImV4cCI6MjEwMDgzOTkzMn0.9Dnr3Ohst6A_A6WEidReYTvKzmDy_MxxUNxVG6ksMjQ",
-        "EXPO_PUBLIC_MODE": "test"
+        "EXPO_PUBLIC_MODE": "prod"
       }
     },
     "production": {

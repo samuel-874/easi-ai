@@ -34,7 +34,7 @@ interface TransferVerificationModalProps {
     bankName?: string;
     accountNumber?: string;
   } | null;
-  onVerified: () => void;
+  onVerified: (pin?: string) => void;
   onCancel: () => void;
 }
 
@@ -53,8 +53,8 @@ export default function TransferVerificationModal({
   const [pinError, setPinError] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const [biometricType, setBiometricType] = useState('Face ID');
-  const [showPinFallback, setShowPinFallback] = useState(true);
+  const [biometricType, setBiometricType] = useState('Biometrics');
+  const [showPinFallback, setShowPinFallback] = useState(false);
 
   const amount = transferData?.amount ?? 0;
   const recipientName = transferData?.recipientName ?? 'Recipient';
@@ -143,7 +143,7 @@ export default function TransferVerificationModal({
       if (verifyPin(enteredPin, profile.pin_hash)) {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setIsVerifying(false);
-        onVerified();
+        onVerified(enteredPin);
       } else {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setIsVerifying(false);
@@ -165,7 +165,7 @@ export default function TransferVerificationModal({
       } else {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         toast.success('PIN Saved', 'Your transaction PIN has been set and verified.');
-        onVerified();
+        onVerified(enteredPin);
       }
     }
   };

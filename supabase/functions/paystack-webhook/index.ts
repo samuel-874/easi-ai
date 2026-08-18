@@ -3,32 +3,28 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createHmac } from "https://deno.land/std@0.177.0/node/crypto.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { calculateDepositFee } from "../_shared/fee.ts";
+import { timingSafeEqualHex } from "../_shared/crypto.ts";
 
 serve(async (req: Request) => {
   try {
-    console.log("[paystack-webhook] request received", {
-      method: req.method,
-      contentType: req.headers.get("content-type"),
-      hasSignature: Boolean(req.headers.get("x-paystack-signature")),
-    });
-
     const body = await req.text();
-    const signature = req.headers.get("x-paystack-signature");
-    const secret = Deno.env.get("PAYSTACK_SECRET_KEY")!;
+    const signature = req.headers.get("x-paystack-signature") || "";
+    const secret = Deno.env.get("PAYSTACK_SECRET_KEY");
 
-    // ── Verify Paystack HMAC signature ────────────────────────────────────
+    if (!secret) {
+      console.error("[paystack-webhook] PAYSTACK_SECRET_KEY is not configured");
+      return new Response("Configuration error", { status: 500 });
+    }
+
+    // ── Verify Paystack HMAC signature with constant-time equality ────────
     const hash = createHmac("sha512", secret).update(body).digest("hex");
-    if (hash !== signature) {
-      console.warn("[paystack-webhook] invalid signature", {
-        signaturePreview: signature?.slice(0, 12) ?? null,
-        hashPreview: hash.slice(0, 12),
-        bodyLength: body.length,
-      });
+    if (!signature || !timingSafeEqualHex(hash, signature)) {
+      console.warn("[paystack-webhook] invalid signature rejected");
       return new Response("Invalid signature", { status: 400 });
     }
 
     const event = JSON.parse(body);
-    console.log("[paystack-webhook] event parsed", {
+    console.log("[paystack-webhook] processing event", {
       event: event.event,
       reference: event.data?.reference,
     });
@@ -39,15 +35,19 @@ serve(async (req: Request) => {
     );
 
     switch (event.event) {
-      // ── Incoming payment (user received money) ────────────────────────
+      // ── Incoming payment (user received money via DVA) ────────────────
       case "charge.success": {
         const data = event.data;
-        const email = data.customer?.email;
         const customerCode = data.customer?.customer_code ?? null;
         const accountNumber = data.authorization?.account_number ?? null;
-        if (!email && !customerCode && !accountNumber) break;
+        const reference = data.reference;
 
-        // Find the user
+        if (!reference) {
+          console.warn("[paystack-webhook] charge.success missing reference");
+          break;
+        }
+
+        // Find user by customer code or account number
         const lookupFilters = [
           customerCode ? `paystack_customer_code.eq.${customerCode}` : null,
           accountNumber ? `account_number.eq.${accountNumber}` : null,
@@ -56,11 +56,10 @@ serve(async (req: Request) => {
           .join(",");
 
         if (!lookupFilters) {
-          console.warn("[paystack-webhook] missing lookup identifiers", {
+          console.warn("[paystack-webhook] missing lookup identifiers for charge.success", {
             customerCode,
             accountNumber,
-            email,
-            reference: data.reference,
+            reference,
           });
           break;
         }
@@ -68,85 +67,63 @@ serve(async (req: Request) => {
         const { data: profiles, error: profileLookupError } =
           await adminSupabase
             .from("profiles")
-            .select("id, balance")
+            .select("id")
             .or(lookupFilters)
             .limit(1);
 
-        if (profileLookupError) {
-          console.error("[paystack-webhook] profile lookup failed", {
-            message: profileLookupError.message,
+        if (profileLookupError || !profiles || profiles.length === 0) {
+          console.error("[paystack-webhook] profile lookup failed or user not found", {
             customerCode,
             accountNumber,
-            email,
           });
           break;
         }
 
-        if (!profiles || profiles.length === 0) break;
+        const profileId = profiles[0].id;
+        const grossAmount = (data.amount || 0) / 100; // Convert from kobo to NGN
+        const fee = calculateDepositFee(grossAmount);
+        const senderName = data.customer?.first_name
+          ? `${data.customer.first_name} ${data.customer.last_name ?? ""}`.trim()
+          : (data.sender?.name || "External Transfer");
+        const bank = data.authorization?.bank ?? "Bank Transfer";
+        const narration = data.metadata?.narration ?? "Incoming transfer";
 
-        const profile = profiles[0];
-        const grossAmount = data.amount / 100; // Convert from kobo to NGN
-        const fee = calculateDepositFee(grossAmount); // 1.5% fee capped at ₦340
-        const netAmount = Math.max(0, grossAmount - fee);
-        const newBalance = profile.balance + netAmount;
-        const now = new Date();
-
-        console.log("[paystack-webhook] crediting account", {
-          profileId: profile.id,
-          customerCode,
-          accountNumber,
-          grossAmount,
-          fee,
-          netAmount,
-          newBalance,
-          reference: data.reference,
+        // Idempotent atomic credit execution
+        const { data: creditResult, error: creditErr } = await adminSupabase.rpc("execute_atomic_credit", {
+          p_user_id: profileId,
+          p_gross_amount: grossAmount,
+          p_fee: fee,
+          p_sender_name: senderName,
+          p_bank: bank,
+          p_reference: reference,
+          p_narration: narration,
         });
 
-        // Update balance
-        await adminSupabase
-          .from("profiles")
-          .update({ balance: newBalance })
-          .eq("id", profile.id);
-
-        // Record transaction
-        await adminSupabase.from("transactions").insert({
-          user_id: profile.id,
-          type: "credit",
-          name: data.customer?.first_name
-            ? `${data.customer.first_name} ${data.customer.last_name ?? ""}`.trim()
-            : "External Transfer",
-          bank: data.authorization?.bank ?? "",
-          amount: grossAmount,
-          fee,
-          category: "Transfer",
-          category_icon: "arrow-down-circle",
-          category_color: "#00E5A0",
-          date: now.toLocaleDateString("en-NG", {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          date_iso: now.toISOString(),
-          reference: data.reference,
-          narration: data.metadata?.narration ?? "Incoming transfer",
-          balance_after: newBalance,
-          status: "success",
-        });
+        if (creditErr || !creditResult?.success) {
+          console.error("[paystack-webhook] atomic credit failed", {
+            error: creditErr?.message || creditResult?.error,
+            reference,
+          });
+        } else {
+          console.log("[paystack-webhook] atomic credit success", {
+            profileId,
+            reference,
+            balanceAfter: creditResult.balance_after,
+          });
+        }
         break;
       }
 
       // ── Outgoing transfer completed ───────────────────────────────────
       case "transfer.success": {
         const data = event.data;
-        console.log("[paystack-webhook] transfer success", {
-          reference: data.reference,
-        });
-        // Update transaction status to success
-        await adminSupabase
-          .from("transactions")
-          .update({ status: "success" })
-          .eq("reference", data.reference);
+        if (data?.reference) {
+          console.log("[paystack-webhook] transfer success marked", { reference: data.reference });
+          await adminSupabase
+            .from("transactions")
+            .update({ status: "success" })
+            .eq("reference", data.reference);
+        }
         break;
       }
 
@@ -154,62 +131,39 @@ serve(async (req: Request) => {
       case "transfer.failed":
       case "transfer.reversed": {
         const data = event.data;
-        console.warn("[paystack-webhook] transfer failed or reversed", {
-          event: event.event,
-          reference: data.reference,
-        });
+        if (data?.reference) {
+          console.warn("[paystack-webhook] transfer failed/reversed - executing atomic refund", {
+            event: event.event,
+            reference: data.reference,
+          });
 
-        // Retrieve existing transaction record
-        const { data: tx } = await adminSupabase
-          .from("transactions")
-          .select("user_id, amount, fee, status")
-          .eq("reference", data.reference)
-          .maybeSingle();
+          const { data: refundResult, error: refundErr } = await adminSupabase.rpc("execute_atomic_refund", {
+            p_reference: data.reference,
+          });
 
-        if (tx && tx.status !== "failed" && tx.status !== "reversed") {
-          const { data: userProfile } = await adminSupabase
-            .from("profiles")
-            .select("balance")
-            .eq("id", tx.user_id)
-            .single();
-
-          if (userProfile) {
-            const refundAmount = tx.amount + (tx.fee || 0);
-            const refundedBalance = userProfile.balance + refundAmount;
-            console.log("[paystack-webhook] refunding user for failed transfer", {
-              userId: tx.user_id,
-              refundAmount,
-              newBalance: refundedBalance,
+          if (refundErr || !refundResult?.success) {
+            console.error("[paystack-webhook] atomic refund failed", {
+              error: refundErr?.message || refundResult?.error,
+              reference: data.reference,
             });
-
-            await adminSupabase
-              .from("profiles")
-              .update({ balance: refundedBalance })
-              .eq("id", tx.user_id);
+          } else {
+            console.log("[paystack-webhook] atomic refund completed", {
+              reference: data.reference,
+              balanceAfter: refundResult.balance_after,
+            });
           }
-
-          await adminSupabase
-            .from("transactions")
-            .update({ status: event.event === "transfer.reversed" ? "reversed" : "failed" })
-            .eq("reference", data.reference);
         }
         break;
       }
 
       default:
-        console.log("[paystack-webhook] unhandled event", {
-          event: event.event,
-        });
+        console.log("[paystack-webhook] unhandled event ignored", { event: event.event });
     }
 
-    console.log("[paystack-webhook] done", {
-      event: event.event,
-    });
     return new Response("OK", { status: 200 });
   } catch (e: any) {
-    console.error("[paystack-webhook] webhook error", {
+    console.error("[paystack-webhook] internal handler error", {
       message: e?.message ?? String(e),
-      stack: e?.stack,
     });
     return new Response("Internal error", { status: 500 });
   }

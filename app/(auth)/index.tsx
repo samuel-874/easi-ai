@@ -207,18 +207,33 @@ export default function SignInScreen() {
     }
   };
 
-  const handlePinComplete = (enteredPin: string) => {
+  const handlePinComplete = async (enteredPin: string) => {
     const correctPin = profile?.pin_hash;
-    if (!correctPin || verifyPin(enteredPin, correctPin)) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setUnlocked(true);
-      toast.success("Unlocked", "Identity verified.");
-      router.replace("/(app)/chat");
+    if (correctPin) {
+      if (verifyPin(enteredPin, correctPin)) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setUnlocked(true);
+        toast.success("Unlocked", "Identity verified.");
+        router.replace("/(app)/chat");
+      } else {
+        setPinError(true);
+        setPinValue("");
+        setTimeout(() => setPinError(false), 600);
+        toast.error("Incorrect PIN", "The PIN entered is invalid.");
+      }
     } else {
-      setPinError(true);
-      setPinValue("");
-      setTimeout(() => setPinError(false), 600);
-      toast.error("Incorrect PIN", "The PIN entered is invalid.");
+      const { error } = await updatePin(enteredPin);
+      if (error) {
+        setPinError(true);
+        setPinValue("");
+        setTimeout(() => setPinError(false), 600);
+        toast.error("PIN Setup Failed", error.message || "Could not save transaction PIN.");
+      } else {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setUnlocked(true);
+        toast.success("PIN Configured", "Your transaction PIN has been set.");
+        router.replace("/(app)/chat");
+      }
     }
   };
 

@@ -5,11 +5,14 @@ import TransferVerificationModal from "@/components/transfer-verification-modal"
 import BiometricSetupModal from "@/components/biometric-setup-modal";
 import ImageActionSheet from "@/components/image-action-sheet";
 import ImageAccountResolutionModal from "@/components/image-account-resolution-modal";
+import ProductTourModal from "@/components/product-tour-modal";
 import { VoiceRecordingSheet } from "@/components/voice-recording-sheet";
+import { VoiceTransferBar } from "@/components/voice-transfer-bar";
 import { VoiceMessageBubble } from "@/components/voice-message-bubble";
 import { Colors } from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
+import { useProductTour } from "@/lib/product-tour-context";
 import { supabase } from "@/lib/supabase";
 import { checkBiometricSupport, isBiometricLoginEnabled } from "@/lib/biometrics";
 import { calculateTransferFeeBreakdown, calculateTransferFee } from "@/lib/fee";
@@ -1144,14 +1147,17 @@ function getTyp(colors: any) {
 
 function EmptyChatState({
   onSelectPrompt,
+  onOpenTour,
 }: {
   onSelectPrompt: (prompt: string) => void;
+  onOpenTour?: () => void;
 }) {
   const { colors } = useTheme();
   const { profile } = useAuth();
 
   const prompts = [
-    "Send ₦5,000 to 7040851003  Opay",
+    "send 2k to 9153065907 opay",
+    "Send ₦5,000 to 7040851003 OPay",
     "Check my account balance",
     "What's the total i've spent today?",
   ];
@@ -1165,8 +1171,35 @@ function EmptyChatState({
         Hey {profile?.first_name || "there"}! 👋
       </Text>
       <Text style={[emptyStyles.subtitle, { color: colors.textSecondary }]}>
-        I'm Easi, your AI financial assistant. Ask me anything or tap a prompt below to get started:
+        I&apos;m Easi, your AI financial assistant. Ask me anything or tap a prompt below to get started:
       </Text>
+
+      {onOpenTour && (
+        <Pressable
+          style={({ pressed }) => [
+            emptyStyles.tourBanner,
+            { backgroundColor: colors.primarySurface, borderColor: colors.primaryMuted },
+            pressed && { opacity: 0.75 },
+          ]}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            onOpenTour();
+          }}
+        >
+          <View style={[emptyStyles.tourIconCircle, { backgroundColor: colors.primary }]}>
+            <Ionicons name="sparkles" size={14} color={colors.white} />
+          </View>
+          <View style={emptyStyles.tourTextWrap}>
+            <Text style={[emptyStyles.tourTitle, { color: colors.primary }]}>
+              Take App Feature Tour
+            </Text>
+            <Text style={[emptyStyles.tourSubtitle, { color: colors.textSecondary }]}>
+              Learn Voice Transfers, Copy NUBAN & Snap-to-Pay
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+        </Pressable>
+      )}
 
       <View style={emptyStyles.promptWrap}>
         {prompts.map((p) => (
@@ -1196,9 +1229,9 @@ const emptyStyles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 28,
-    paddingVertical: 32,
-    gap: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 24,
+    gap: 10,
   },
   iconCircle: {
     width: 64,
@@ -1217,24 +1250,53 @@ const emptyStyles = StyleSheet.create({
     fontSize: 14,
     textAlign: "center",
     lineHeight: 20,
-    marginBottom: 8,
+    marginBottom: 4,
+  },
+  tourBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    width: "100%",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    marginVertical: 4,
+  },
+  tourIconCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  tourTextWrap: {
+    flex: 1,
+  },
+  tourTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  tourSubtitle: {
+    fontSize: 11,
+    marginTop: 1,
   },
   promptWrap: {
     width: "100%",
-    gap: 10,
-    marginTop: 8,
+    gap: 8,
+    marginTop: 4,
   },
   promptPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: 16,
+    paddingVertical: 13,
+    borderRadius: 14,
     borderWidth: 1.5,
   },
   promptText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "600",
   },
 });
@@ -1710,13 +1772,18 @@ function Composer({
   onChangeText,
   onSend,
   onPressImage,
-  onPressMic,
+  onSendAudio,
 }: {
   value: string;
   onChangeText: (v: string) => void;
   onSend: () => void;
   onPressImage?: () => void;
-  onPressMic?: () => void;
+  onSendAudio: (audioData: {
+    base64: string;
+    mimeType: string;
+    durationMs: number;
+    uri: string;
+  }) => void;
 }) {
   const { colors } = useTheme();
   const cmp = React.useMemo(() => getCmp(colors), [colors]);
@@ -1727,51 +1794,36 @@ function Composer({
 
   return (
     <View style={cmp.outer}>
-      <View style={[cmp.inputContainer, focused && cmp.inputContainerFocused]}>
-        <TouchableOpacity
-          style={cmp.iconBtn}
-          onPress={onPressImage}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="camera" size={21} color={colors.primary} />
-        </TouchableOpacity>
-        <TextInput
-          style={cmp.input}
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={
-            focused
-              ? "Type your prompt..."
-              : animatedPlaceholder || "Send money, ask anything…"
-          }
-          placeholderTextColor={colors.textMuted}
-          multiline
-          maxLength={400}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-        />
-        {hasText && (
-          <TouchableOpacity
-            style={[cmp.sendBtn, cmp.sendBtnActive]}
-            onPress={onSend}
-            disabled={!hasText}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="arrow-up"
-              size={18}
-              color={colors.white}
-            />
-          </TouchableOpacity>
-        )}
-      </View>
-      <TouchableOpacity
-        style={cmp.voiceBtn}
-        onPress={onPressMic}
-        activeOpacity={0.8}
+      <VoiceTransferBar
+        hasText={hasText}
+        onSendText={onSend}
+        onSendAudio={onSendAudio}
       >
-        <Ionicons name="mic" size={21} color={colors.white} />
-      </TouchableOpacity>
+        <View style={[cmp.inputContainer, focused && cmp.inputContainerFocused]}>
+          <TouchableOpacity
+            style={cmp.iconBtn}
+            onPress={onPressImage}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="camera" size={21} color={colors.primary} />
+          </TouchableOpacity>
+          <TextInput
+            style={cmp.input}
+            value={value}
+            onChangeText={onChangeText}
+            placeholder={
+              focused
+                ? "Type your prompt..."
+                : animatedPlaceholder || "Send money, ask anything…"
+            }
+            placeholderTextColor={colors.textMuted}
+            multiline
+            maxLength={400}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          />
+        </View>
+      </VoiceTransferBar>
     </View>
   );
 }
@@ -1870,6 +1922,13 @@ export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { user, profile, refreshProfile } = useAuth();
   const { colors, theme } = useTheme();
+  const {
+    isTourVisible,
+    openTour,
+    closeTour,
+    checkAndAutoPromptTour,
+    activeStep,
+  } = useProductTour();
   const main = React.useMemo(() => getMain(colors), [colors]);
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -1882,6 +1941,16 @@ export default function ChatScreen() {
   const [balanceHidden, setBalanceHidden] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [availableBanks, setAvailableBanks] = useState<Array<{ name: string; code: string; slug?: string }>>(POPULAR_BANKS);
+
+  // Auto-prompt product tour for first-time users once profile/session is ready
+  useEffect(() => {
+    if (user && !isLoadingMessages) {
+      const timer = setTimeout(() => {
+        checkAndAutoPromptTour();
+      }, 900);
+      return () => clearTimeout(timer);
+    }
+  }, [user, isLoadingMessages, checkAndAutoPromptTour]);
 
   // Pre-fetch and cache full Nigerian bank directory on chat mount
   useEffect(() => {
@@ -2054,10 +2123,11 @@ export default function ChatScreen() {
     if (rawAmount > 0 && userBalance < totalRequired) {
       const shortfall = totalRequired - userBalance;
       const feePhrase = stampDuty > 0 ? `including the ₦${totalFee} fee & stamp duty` : `including the ₦${totalFee} fee`;
+      const nameGreeting = profile?.first_name ? `Ah, ${profile.first_name}, ` : "Ah, ";
 
       Alert.alert(
         "Insufficient Balance",
-        `Your balance isn't quite enough for this transfer — you're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
+        `${nameGreeting}your balance isn't quite enough for this transfer. You're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
         [{ text: "OK", style: "default" }]
       );
       return;
@@ -2520,6 +2590,7 @@ export default function ChatScreen() {
                 session_id: targetSessionId,
                 message: text,
                 transfer_data: transferData || undefined,
+                pin: transferData?.pin,
               },
             });
 
@@ -2617,7 +2688,7 @@ export default function ChatScreen() {
       uri: string;
     }) => {
       if (!user) {
-        console.warn("[EXPO LOG][CHAT] Cannot send voice note: user is not loaded");
+        console.warn("[EXPO LOG][CHAT] Cannot send voice transfer: user is not loaded");
         return;
       }
 
@@ -2631,7 +2702,7 @@ export default function ChatScreen() {
         id: userMsgId,
         role: "user",
         type: "voice",
-        content: "🎙️ Voice note",
+        content: "🎙️ Voice Transfer",
         data: {
           is_voice: true,
           audio_uri: audioData.uri,
@@ -2653,8 +2724,8 @@ export default function ChatScreen() {
             .from("chat_sessions")
             .insert({
               user_id: user.id,
-              title: "Voice Note",
-              preview: "🎙️ Voice note",
+              title: "Voice Transfer",
+              preview: "🎙️ Voice Transfer",
               tags: ["Active"],
             })
             .select("id, title")
@@ -2687,7 +2758,7 @@ export default function ChatScreen() {
           const fallbackAiMsg =
             data?.error ||
             error?.message ||
-            "I'm having trouble processing your voice note. Please try again.";
+            "I'm having trouble processing your voice transfer. Please try again.";
 
           addMsg({
             id: `a-${Date.now()}`,
@@ -2742,11 +2813,14 @@ export default function ChatScreen() {
     [user, activeSessionId, addMsg, handleInitiateTransferVerification]
   );
 
-  const handleVerificationSuccess = useCallback(() => {
+  const handleVerificationSuccess = useCallback((verifiedPin?: string) => {
     setVerificationModalVisible(false);
     if (verifyingTransferData) {
       const msgId = verifyingTransferData.confirmationMsgId;
-      const transferPayload = verifyingTransferData.data;
+      const transferPayload = {
+        ...verifyingTransferData.data,
+        pin: verifiedPin,
+      };
       setVerifyingTransferData(null);
 
       const userText =
@@ -2776,11 +2850,12 @@ export default function ChatScreen() {
         if (userBalance < totalRequired) {
           const shortfall = totalRequired - userBalance;
           const feePhrase = stampDuty > 0 ? `including the ₦${totalFee} fee & stamp duty` : `including the ₦${totalFee} fee`;
+          const nameGreeting = profile?.first_name ? `Ah, ${profile.first_name}, ` : "Ah, ";
 
           setTimeout(() => {
             Alert.alert(
               "Insufficient Balance",
-              `Your balance isn't quite enough to send ₦${data.amount.toLocaleString("en-NG")} to ${data.recipientName} — you're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
+              `${nameGreeting}your balance isn't quite enough to send ₦${data.amount.toLocaleString("en-NG")} to ${data.recipientName}. You're short of ₦${shortfall.toLocaleString("en-NG", { minimumFractionDigits: 2 })} (${feePhrase}). Please fund your account to proceed.`,
               [{ text: "OK", style: "default" }]
             );
           }, 300);
@@ -2828,7 +2903,9 @@ export default function ChatScreen() {
             durationMs={item.data?.duration}
             transcription={
               item.data?.transcription ||
-              (item.content !== "🎙️ Voice note" ? item.content : undefined)
+              (item.content !== "🎙️ Voice Transfer" && item.content !== "🎙️ Voice note"
+                ? item.content
+                : undefined)
             }
             timestamp={item.timestamp}
           />
@@ -2973,6 +3050,7 @@ export default function ChatScreen() {
             ListEmptyComponent={
               <EmptyChatState
                 onSelectPrompt={(promptText) => sendDirectMessage(promptText)}
+                onOpenTour={() => openTour(0)}
               />
             }
             ListFooterComponent={
@@ -2997,7 +3075,7 @@ export default function ChatScreen() {
             onChangeText={setInputText}
             onSend={handleSend}
             onPressImage={handleOpenImagePicker}
-            onPressMic={handleVoicePress}
+            onSendAudio={handleSendAudio}
           />
         </View>
       </KeyboardAvoidingView>
@@ -3064,6 +3142,15 @@ export default function ChatScreen() {
         visible={voiceSheetVisible}
         onClose={() => setVoiceSheetVisible(false)}
         onSendAudio={handleSendAudio}
+      />
+
+      <ProductTourModal
+        visible={isTourVisible}
+        initialStep={activeStep}
+        onClose={(completed) => closeTour(completed)}
+        onTryPrompt={(prompt) => {
+          sendDirectMessage(prompt);
+        }}
       />
     </View>
   );

@@ -7,6 +7,7 @@ export class DatabaseService {
   private static instance: DatabaseService;
   private db: SQLite.SQLiteDatabase | null = null;
   private initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+  private transactionQueue: Promise<any> = Promise.resolve();
 
   private constructor() {}
 
@@ -48,6 +49,32 @@ export class DatabaseService {
       this.db = SQLite.openDatabaseSync('easi_app.db');
     }
     return this.db;
+  }
+
+  /**
+   * Run an asynchronous database transaction sequentially.
+   * Serializes calls so that concurrent callers wait in line and cannot issue nested BEGIN statements.
+   */
+  public async withTransaction<T>(action: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+    const execute = async () => {
+      if (this.initPromise) {
+        try {
+          await this.initPromise;
+        } catch {
+          // If init failed, getDatabase will handle fallback
+        }
+      }
+      const db = this.getDatabase();
+      let result: T;
+      await db.withTransactionAsync(async () => {
+        result = await action(db);
+      });
+      return result!;
+    };
+
+    const next = this.transactionQueue.then(execute, execute);
+    this.transactionQueue = next.catch(() => {});
+    return next;
   }
 
   private async runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {

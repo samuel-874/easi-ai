@@ -71,7 +71,7 @@ export default function PinInput({
         withTiming(0, { duration: 50 }),
       );
     }
-  }, [error]);
+  }, [error, shakeX]);
 
   // Haptic on digit entry
   useEffect(() => {
@@ -98,13 +98,49 @@ export default function PinInput({
   };
 
   return (
-    <View>
-      {/* Hidden TextInput */}
+    <Pressable onPress={focusInput} style={styles.container}>
+      {/* Visual Dots */}
+      <Animated.View style={[styles.dotsRow, animatedStyle]}>
+        {Array.from({ length }, (_, i) => {
+          const isFilled = value.length > i;
+          const isActive = value.length === i;
+          return (
+            <View
+              key={i}
+              style={[
+                styles.dotContainer,
+                {
+                  backgroundColor: isFilled
+                    ? colors.primarySurface
+                    : colors.bgInput,
+                  borderColor: error
+                    ? colors.accentRed
+                    : isFilled
+                      ? colors.primary
+                      : isActive
+                        ? colors.primary
+                        : colors.border,
+                },
+              ]}
+            >
+              {isFilled && (
+                <View
+                  style={[styles.filledDot, { backgroundColor: colors.primary }]}
+                />
+              )}
+            </View>
+          );
+        })}
+      </Animated.View>
+
+      {/* Transparent full-coverage TextInput layered directly on the dots */}
       <TextInput
         ref={textInputRef}
         value={value}
         onChangeText={handleTextChange}
         keyboardType="number-pad"
+        textContentType="oneTimeCode"
+        autoComplete="one-time-code"
         maxLength={length}
         secureTextEntry
         autoFocus={autoFocus}
@@ -113,54 +149,24 @@ export default function PinInput({
         caretHidden
         contextMenuHidden
       />
-
-      {/* Visual Dots */}
-      <Pressable onPress={focusInput}>
-        <Animated.View style={[styles.dotsRow, animatedStyle]}>
-          {Array.from({ length }, (_, i) => {
-            const isFilled = value.length > i;
-            const isActive = value.length === i;
-            return (
-              <View
-                key={i}
-                style={[
-                  styles.dotContainer,
-                  {
-                    backgroundColor: isFilled
-                      ? colors.primarySurface
-                      : colors.bgInput,
-                    borderColor: error
-                      ? colors.accentRed
-                      : isFilled
-                        ? colors.primary
-                        : isActive
-                          ? colors.primary
-                          : colors.border,
-                  },
-                ]}
-              >
-                {isFilled && (
-                  <View
-                    style={[styles.filledDot, { backgroundColor: colors.primary }]}
-                  />
-                )}
-              </View>
-            );
-          })}
-        </Animated.View>
-      </Pressable>
-    </View>
+    </Pressable>
   );
 }
 
 export { PinInput };
 
 const styles = StyleSheet.create({
+  container: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    paddingVertical: 4,
+  },
   hiddenInput: {
-    position: 'absolute',
-    width: 1,
-    height: 1,
-    opacity: 0,
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.01,
+    color: 'transparent',
   },
   dotsRow: {
     flexDirection: 'row',

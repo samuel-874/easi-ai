@@ -43,7 +43,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export default function SignInScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, profile, signIn, signOut, refreshProfile, setUnlocked, isUnlocked } = useAuth();
+  const { user, profile, signIn, signOut, refreshProfile, setUnlocked, isUnlocked, updatePin } = useAuth();
   const { colors, theme } = useTheme();
   const toast = useToast();
 

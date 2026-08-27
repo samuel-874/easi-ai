@@ -2021,7 +2021,7 @@ export default function ChatScreen() {
   } | null>(null);
   const [verificationModalVisible, setVerificationModalVisible] = useState(false);
   const [biometricSetupModalVisible, setBiometricSetupModalVisible] = useState(false);
-  const [biometricType, setBiometricType] = useState('Face ID');
+  const [biometricType, setBiometricType] = useState('Biometrics');
   const [voiceSheetVisible, setVoiceSheetVisible] = useState(false);
 
   const handleOpenImagePicker = useCallback(() => {

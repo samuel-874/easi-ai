@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { BiometricIcon } from '@/components/ui/biometric-icon';
 import PinInput from '@/components/ui/pin-input';
+import type { PinInputRef } from '@/components/ui/pin-input';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/lib/auth-context';
 import { useTheme } from '@/lib/theme-context';
@@ -21,7 +22,12 @@ import {
   checkBiometricSupport,
   authenticateWithBiometrics,
   isBiometricLoginEnabled,
+  loadTransferPin,
+  clearTransferPin,
+  setBiometricEnabledFlag,
 } from '@/lib/biometrics';
+import { supabase } from '@/lib/supabase';
+import { SettingsService } from '@/lib/services/settings-service';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { calculateTransferFeeBreakdown } from '@/lib/fee';
 import { verifyPin } from '@/lib/pin';
@@ -44,7 +50,7 @@ export default function TransferVerificationModal({
   onVerified,
   onCancel,
 }: TransferVerificationModalProps) {
-  const { profile, updatePin } = useAuth();
+  const { user, profile, updatePin } = useAuth();
   const { colors } = useTheme();
   const toast = useToast();
   const insets = useSafeAreaInsets();
@@ -55,6 +61,7 @@ export default function TransferVerificationModal({
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricType, setBiometricType] = useState('Biometrics');
   const [showPinFallback, setShowPinFallback] = useState(false);
+  const pinInputRef = useRef<PinInputRef | null>(null);
 
   const amount = transferData?.amount ?? 0;
   const recipientName = transferData?.recipientName ?? 'Recipient';
@@ -95,8 +102,28 @@ export default function TransferVerificationModal({
               `Authorize transfer of ₦${amount.toLocaleString('en-NG')}`
             );
             if (success) {
-              await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              onVerified();
+              // Face ID passed — retrieve the securely stored PIN
+              const storedPin = await loadTransferPin();
+              if (storedPin) {
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                onVerified(storedPin);
+              } else {
+                // PIN missing from SecureStore — disable biometrics & fallback to PIN keypad
+                console.warn('[EXPO LOG][VERIFY] Biometric passed but no stored PIN found. Disabling biometrics.');
+                await setBiometricEnabledFlag(false);
+                await clearTransferPin();
+                const settingsService = new SettingsService();
+                await settingsService.setPasswordFreeLoginEnabled(false);
+                if (user?.id) {
+                  await supabase.from('profiles').update({ biometric_enabled: false }).eq('id', user.id);
+                }
+                setBiometricAvailable(false);
+                setShowPinFallback(true);
+                toast.warning(
+                  `${type} Disabled`,
+                  `Your stored PIN was not found. Please enter your PIN and re-enable ${type} in Settings.`
+                );
+              }
             } else {
               // Biometric cancelled or failed -> fallback directly to PIN
               setShowPinFallback(true);
@@ -113,6 +140,17 @@ export default function TransferVerificationModal({
     }
   }, [visible, amount, isInsufficient, profile?.biometric_enabled]);
 
+  // Explicitly focus the PIN input when fallback is shown, since autoFocus alone
+  // doesn't reliably trigger the keyboard after a biometric flow or view swap.
+  useEffect(() => {
+    if (visible && showPinFallback && !isInsufficient) {
+      const timer = setTimeout(() => {
+        pinInputRef.current?.focus();
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+  }, [visible, showPinFallback, isInsufficient]);
+
   const handleBiometricAuth = async () => {
     if (isInsufficient) {
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -124,8 +162,27 @@ export default function TransferVerificationModal({
       `Authorize transfer of ₦${amount.toLocaleString('en-NG')}`
     );
     if (success) {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onVerified();
+      const storedPin = await loadTransferPin();
+      if (storedPin) {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        onVerified(storedPin);
+      } else {
+        // PIN missing — disable biometrics & fallback
+        console.warn('[EXPO LOG][VERIFY] Biometric passed but no stored PIN. Disabling biometrics.');
+        await setBiometricEnabledFlag(false);
+        await clearTransferPin();
+        const settingsService = new SettingsService();
+        await settingsService.setPasswordFreeLoginEnabled(false);
+        if (user?.id) {
+          await supabase.from('profiles').update({ biometric_enabled: false }).eq('id', user.id);
+        }
+        setBiometricAvailable(false);
+        setShowPinFallback(true);
+        toast.warning(
+          `${biometricType} Disabled`,
+          `Your stored PIN was not found. Please enter your PIN and re-enable ${biometricType} in Settings.`
+        );
+      }
     } else {
       setShowPinFallback(true);
     }
@@ -177,181 +234,186 @@ export default function TransferVerificationModal({
       animationType="fade"
       onRequestClose={onCancel}
     >
-      <TouchableWithoutFeedback onPress={onCancel}>
-        <View style={styles.backdrop}>
-          <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.keyboardWrap}
-            >
-              <View
-                style={[
-                  styles.sheetContainer,
-                  {
-                    backgroundColor: colors.bgCard,
-                    borderColor: colors.border,
-                    paddingBottom: Math.max(insets.bottom, 24),
-                  },
-                ]}
+      <View style={styles.backdrop}>
+        {/* Backdrop Pressable to dismiss modal */}
+        <Pressable
+          style={StyleSheet.absoluteFillObject}
+          onPress={onCancel}
+          accessible={false}
+        />
+
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.keyboardWrap}
+          pointerEvents="box-none"
+        >
+          <View
+            style={[
+              styles.sheetContainer,
+              {
+                backgroundColor: colors.bgCard,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+          >
+            {/* Drag Indicator */}
+            <View style={styles.indicatorWrap}>
+              <View style={[styles.indicator, { backgroundColor: colors.border }]} />
+            </View>
+
+            {/* Header */}
+            <View style={styles.header}>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>Verify Transfer</Text>
+              <Pressable
+                style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.6 }]}
+                onPress={onCancel}
+                hitSlop={8}
               >
-                {/* Drag Indicator */}
-                <View style={styles.indicatorWrap}>
-                  <View style={[styles.indicator, { backgroundColor: colors.border }]} />
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </Pressable>
+            </View>
+
+            {/* Transfer Summary Card */}
+            <View
+              style={[
+                styles.summaryBox,
+                { backgroundColor: colors.bgInput, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.summaryTopRow}>
+                <View>
+                  <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>SENDING</Text>
+                  <Text style={[styles.amountText, { color: colors.primary }]}>
+                    ₦{amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                  </Text>
                 </View>
-
-                {/* Header */}
-                <View style={styles.header}>
-                  <Text style={[styles.title, { color: colors.textPrimary }]}>Verify Transfer</Text>
-                  <Pressable
-                    style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.6 }]}
-                    onPress={onCancel}
-                    hitSlop={8}
-                  >
-                    <Ionicons name="close" size={22} color={colors.textMuted} />
-                  </Pressable>
-                </View>
-
-                {/* Transfer Summary Card */}
-                <View
-                  style={[
-                    styles.summaryBox,
-                    { backgroundColor: colors.bgInput, borderColor: colors.border },
-                  ]}
-                >
-                  <View style={styles.summaryTopRow}>
-                    <View>
-                      <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>SENDING</Text>
-                      <Text style={[styles.amountText, { color: colors.primary }]}>
-                        ₦{amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                      </Text>
-                    </View>
-                    {fee > 0 && (
-                      <View style={[styles.summaryFeeBadge, { backgroundColor: colors.bgCard, borderColor: colors.border }]}>
-                        <Text style={[styles.summaryFeeText, { color: colors.textSecondary }]}>
-                          Fee: ₦{fee.toFixed(2)}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                  <View style={styles.recipientRow}>
-                    <View style={styles.recipientInfo}>
-                      <Text style={[styles.recipientName, { color: colors.textPrimary }]}>
-                        {recipientName}
-                      </Text>
-                      <Text style={[styles.recipientMeta, { color: colors.textSecondary }]}>
-                        {bankName} • {accountNumber}
-                      </Text>
-                    </View>
-                    {total > amount && (
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={[styles.summarySubLabel, { color: colors.textMuted }]}>TOTAL</Text>
-                        <Text style={[styles.totalText, { color: colors.textPrimary }]}>
-                          ₦{total.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-
-                {/* Biometric vs PIN vs Insufficient Balance Content */}
-                {isInsufficient ? (
-                  <View style={styles.insufficientBox}>
-                    <View style={styles.insufficientHeader}>
-                      <Ionicons name="alert-circle" size={22} color="#EF4444" />
-                      <Text style={styles.insufficientTitle}>Insufficient Balance</Text>
-                    </View>
-                    <Text style={[styles.insufficientDesc, { color: colors.textSecondary }]}>
-                      Your available balance is ₦{userBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, which is not enough to complete this transfer (including the ₦{fee} fee).
-                    </Text>
-                    <View style={[styles.shortfallRow, { backgroundColor: colors.bgSurface, borderColor: colors.border }]}>
-                      <Text style={[styles.shortfallLabel, { color: colors.textMuted }]}>Shortfall Needed</Text>
-                      <Text style={styles.shortfallAmount}>
-                        ₦{shortfall.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                      </Text>
-                    </View>
-                  </View>
-                ) : biometricAvailable && !showPinFallback ? (
-                  <View style={styles.biometricArea}>
-                    <Pressable
-                      style={({ pressed }) => [
-                        styles.biometricLargeBtn,
-                        { backgroundColor: colors.primary, shadowColor: colors.primary },
-                        pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
-                      ]}
-                      onPress={handleBiometricAuth}
-                    >
-                      <BiometricIcon type={biometricType} size={42} color={colors.white} />
-                    </Pressable>
-                    <Text style={[styles.biometricLabel, { color: colors.textPrimary }]}>
-                      Authorize with {biometricType}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setShowPinFallback(true);
-                      }}
-                      style={styles.usePinLink}
-                    >
-                      <Text style={[styles.usePinText, { color: colors.primary }]}>
-                        Use Transaction PIN instead
-                      </Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <View style={styles.pinArea}>
-                    <Text style={[styles.instructionText, { color: colors.textSecondary }]}>
-                      {profile?.pin_hash
-                        ? 'Enter your 6-digit Transaction PIN to authorize'
-                        : 'Create a 6-digit Transaction PIN to authorize'}
-                    </Text>
-
-                    <PinInput
-                      value={pinValue}
-                      onChange={setPinValue}
-                      onComplete={handlePinComplete}
-                      error={pinError}
-                      autoFocus
-                      editable={!isVerifying}
-                    />
-
-                    {biometricAvailable && (
-                      <Pressable
-                        onPress={handleBiometricAuth}
-                        style={({ pressed }) => [styles.usePinLink, pressed && { opacity: 0.7 }]}
-                      >
-                        <Text style={[styles.usePinText, { color: colors.primary, textAlign: 'center' }]}>
-                          Scan {biometricType} again
-                        </Text>
-                      </Pressable>
-                    )}
-                  </View>
-                )}
-
-                {/* Loading / Verifying Indicator */}
-                {isVerifying && (
-                  <View style={styles.loadingBox}>
-                    <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={[styles.verifyingText, { color: colors.textSecondary }]}>
-                      Authorizing transfer...
+                {fee > 0 && (
+                  <View style={[styles.summaryFeeBadge, { backgroundColor: colors.bgCard, borderColor: colors.border }]}>
+                    <Text style={[styles.summaryFeeText, { color: colors.textSecondary }]}>
+                      Fee: ₦{fee.toFixed(2)}
                     </Text>
                   </View>
                 )}
+              </View>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.recipientRow}>
+                <View style={styles.recipientInfo}>
+                  <Text style={[styles.recipientName, { color: colors.textPrimary }]}>
+                    {recipientName}
+                  </Text>
+                  <Text style={[styles.recipientMeta, { color: colors.textSecondary }]}>
+                    {bankName} • {accountNumber}
+                  </Text>
+                </View>
+                {total > amount && (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.summarySubLabel, { color: colors.textMuted }]}>TOTAL</Text>
+                    <Text style={[styles.totalText, { color: colors.textPrimary }]}>
+                      ₦{total.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
 
-                {/* Cancel Button */}
+            {/* Biometric vs PIN vs Insufficient Balance Content */}
+            {isInsufficient ? (
+              <View style={styles.insufficientBox}>
+                <View style={styles.insufficientHeader}>
+                  <Ionicons name="alert-circle" size={22} color="#EF4444" />
+                  <Text style={styles.insufficientTitle}>Insufficient Balance</Text>
+                </View>
+                <Text style={[styles.insufficientDesc, { color: colors.textSecondary }]}>
+                  Your available balance is ₦{userBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, which is not enough to complete this transfer (including the ₦{fee} fee).
+                </Text>
+                <View style={[styles.shortfallRow, { backgroundColor: colors.bgSurface, borderColor: colors.border }]}>
+                  <Text style={[styles.shortfallLabel, { color: colors.textMuted }]}>Shortfall Needed</Text>
+                  <Text style={styles.shortfallAmount}>
+                    ₦{shortfall.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+              </View>
+            ) : biometricAvailable && !showPinFallback ? (
+              <View style={styles.biometricArea}>
                 <Pressable
-                  style={({ pressed }) => [styles.cancelLink, pressed && { opacity: 0.6 }]}
-                  onPress={onCancel}
+                  style={({ pressed }) => [
+                    styles.biometricLargeBtn,
+                    { backgroundColor: colors.primary, shadowColor: colors.primary },
+                    pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+                  ]}
+                  onPress={handleBiometricAuth}
                 >
-                  <Text style={[styles.cancelLinkText, { color: colors.textMuted }]}>
-                    Cancel Transfer
+                  <BiometricIcon type={biometricType} size={42} color={colors.white} />
+                </Pressable>
+                <Text style={[styles.biometricLabel, { color: colors.textPrimary }]}>
+                  Authorize with {biometricType}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setShowPinFallback(true);
+                  }}
+                  style={styles.usePinLink}
+                >
+                  <Text style={[styles.usePinText, { color: colors.primary }]}>
+                    Use Transaction PIN instead
                   </Text>
                 </Pressable>
               </View>
-            </KeyboardAvoidingView>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+            ) : (
+              <View style={styles.pinArea}>
+                <Text style={[styles.instructionText, { color: colors.textSecondary }]}>
+                  {profile?.pin_hash
+                    ? 'Enter your 6-digit Transaction PIN to authorize'
+                    : 'Create a 6-digit Transaction PIN to authorize'}
+                </Text>
+
+                <PinInput
+                  value={pinValue}
+                  onChange={setPinValue}
+                  onComplete={handlePinComplete}
+                  error={pinError}
+                  autoFocus
+                  editable={!isVerifying}
+                  inputRef={pinInputRef}
+                />
+
+                {biometricAvailable && (
+                  <Pressable
+                    onPress={handleBiometricAuth}
+                    style={({ pressed }) => [styles.usePinLink, pressed && { opacity: 0.7 }]}
+                  >
+                    <Text style={[styles.usePinText, { color: colors.primary, textAlign: 'center' }]}>
+                      Scan {biometricType} again
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {/* Loading / Verifying Indicator */}
+            {isVerifying && (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[styles.verifyingText, { color: colors.textSecondary }]}>
+                  Authorizing transfer...
+                </Text>
+              </View>
+            )}
+
+            {/* Cancel Button */}
+            <Pressable
+              style={({ pressed }) => [styles.cancelLink, pressed && { opacity: 0.6 }]}
+              onPress={onCancel}
+            >
+              <Text style={[styles.cancelLinkText, { color: colors.textMuted }]}>
+                Cancel Transfer
+              </Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

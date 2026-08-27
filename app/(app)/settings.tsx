@@ -5,6 +5,8 @@ import {
   clearBiometricCredentials,
   isBiometricLoginEnabled,
   setBiometricEnabledFlag,
+  saveTransferPin,
+  clearTransferPin,
 } from "@/lib/biometrics";
 import { AppTheme, SettingsService } from "@/lib/services/settings-service";
 import { supabase } from "@/lib/supabase";
@@ -54,6 +56,11 @@ export default function SettingsScreen() {
   const [confirmPinValue, setConfirmPinValue] = useState("");
   const [isSubmittingPin, setIsSubmittingPin] = useState(false);
 
+  // Biometric PIN entry states
+  const [bioPinValue, setBioPinValue] = useState("");
+  const [bioPinError, setBioPinError] = useState(false);
+  const [isEnablingBio, setIsEnablingBio] = useState(false);
+
   // Password Reset states
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -65,6 +72,8 @@ export default function SettingsScreen() {
   const passwordSheetRef = useRef<BottomSheetModal>(null);
   const pinSnapPoints = useMemo(() => ['70%'], []);
   const passwordSnapPoints = useMemo(() => ['55%'], []);
+  const bioPinSheetRef = useRef<BottomSheetModal>(null);
+  const bioPinSnapPoints = useMemo(() => ['55%'], []);
 
   // Password input refs for chaining
   const confirmPwRef = useRef<TextInput>(null);
@@ -90,22 +99,11 @@ export default function SettingsScreen() {
         return;
       }
 
-      const ok = await authenticateWithBiometrics(`Verify to enable ${biometricType}`);
-      if (ok) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setPasswordFreeEnabled(true);
-        await settingsService.setPasswordFreeLoginEnabled(true);
-        await setBiometricEnabledFlag(true);
-
-        if (user?.id) {
-          await supabase.from("profiles").update({ biometric_enabled: true }).eq("id", user.id);
-          await refreshProfile();
-        }
-
-        toast.success(`${biometricType} Enabled`, `${biometricType} is active for login and transfer authorization.`);
-      } else {
-        setPasswordFreeEnabled(false);
-      }
+      // Show PIN entry bottom sheet
+      setBioPinValue("");
+      setBioPinError(false);
+      setIsEnablingBio(false);
+      bioPinSheetRef.current?.present();
     } else {
       let ok = true;
       if (biometricSupported) {
@@ -116,6 +114,7 @@ export default function SettingsScreen() {
         setPasswordFreeEnabled(false);
         await settingsService.setPasswordFreeLoginEnabled(false);
         await clearBiometricCredentials();
+        await clearTransferPin();
 
         if (user?.id) {
           await supabase.from("profiles").update({ biometric_enabled: false }).eq("id", user.id);
@@ -127,6 +126,65 @@ export default function SettingsScreen() {
         setPasswordFreeEnabled(true);
         toast.error("Verification Failed", `Could not disable ${biometricType} without successful verification.`);
       }
+    }
+  };
+
+  const handleBiometricPinComplete = async (enteredPin: string) => {
+    if (!user) return;
+    setIsEnablingBio(true);
+
+    try {
+      // Verify PIN against profile hash
+      if (profile?.pin_hash) {
+        if (!verifyPin(enteredPin, profile.pin_hash)) {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          setBioPinValue("");
+          setBioPinError(true);
+          setTimeout(() => setBioPinError(false), 600);
+          toast.error("Incorrect PIN", "The transaction PIN you entered is invalid.");
+          setIsEnablingBio(false);
+          return;
+        }
+      } else {
+        // User has no PIN yet — save it first
+        const { error } = await updatePin(enteredPin);
+        if (error) {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          setBioPinValue("");
+          setBioPinError(true);
+          setTimeout(() => setBioPinError(false), 600);
+          toast.error("PIN Error", error.message || "Could not save transaction PIN.");
+          setIsEnablingBio(false);
+          return;
+        }
+        toast.success("PIN Saved", "Your transaction PIN has been set.");
+      }
+
+      // PIN verified — now scan biometrics
+      const ok = await authenticateWithBiometrics(`Verify to enable ${biometricType}`);
+      if (ok) {
+        await saveTransferPin(enteredPin);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setPasswordFreeEnabled(true);
+        await settingsService.setPasswordFreeLoginEnabled(true);
+        await setBiometricEnabledFlag(true);
+
+        if (user?.id) {
+          await supabase.from("profiles").update({ biometric_enabled: true }).eq("id", user.id);
+          await refreshProfile();
+        }
+
+        toast.success(`${biometricType} Enabled`, `${biometricType} is active for login and transfer authorization.`);
+        bioPinSheetRef.current?.dismiss();
+      } else {
+        setPasswordFreeEnabled(false);
+        toast.info("Cancelled", `${biometricType} setup was not completed.`);
+      }
+    } catch (err: any) {
+      console.error("[EXPO LOG] Biometric enable error:", err);
+      toast.error("Setup Error", err?.message || "Could not enable biometrics.");
+    } finally {
+      setIsEnablingBio(false);
     }
   };
 
@@ -473,6 +531,47 @@ export default function SettingsScreen() {
           </Pressable>
         </BottomSheetView>
       </BottomSheetModal>
+
+      {/* ─── BIOMETRIC PIN ENTRY BOTTOM SHEET ─────────────────────────────── */}
+      <BottomSheetModal
+        ref={bioPinSheetRef}
+        snapPoints={bioPinSnapPoints}
+        backdropComponent={renderBackdrop}
+        backgroundStyle={{ backgroundColor: colors.bgCard }}
+        handleIndicatorStyle={{ backgroundColor: colors.textMuted }}
+        enablePanDownToClose
+      >
+        <BottomSheetView style={[styles.sheetContent, { paddingBottom: insets.bottom + 20 }]}>
+          <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>
+            {profile?.pin_hash ? 'Enter Transaction PIN' : 'Create Transaction PIN'}
+          </Text>
+          <Text style={[styles.bioPinDesc, { color: colors.textSecondary }]}>
+            {profile?.pin_hash
+              ? `Enter your 6-digit PIN to securely link it with ${biometricType}.`
+              : `Create a 6-digit transaction PIN. This will be used for transfers and linked with ${biometricType}.`}
+          </Text>
+
+          <View style={styles.pinSection}>
+            <PinInput
+              value={bioPinValue}
+              onChange={setBioPinValue}
+              onComplete={handleBiometricPinComplete}
+              error={bioPinError}
+              autoFocus
+              editable={!isEnablingBio}
+            />
+          </View>
+
+          {isEnablingBio && (
+            <View style={styles.bioLoadingBox}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={[styles.bioLoadingText, { color: colors.textSecondary }]}>
+                Verifying PIN...
+              </Text>
+            </View>
+          )}
+        </BottomSheetView>
+      </BottomSheetModal>
     </View>
   );
 }
@@ -593,4 +692,22 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   sheetSubmitText: { fontSize: 16, fontWeight: "800" },
+  bioPinDesc: {
+    fontSize: 13,
+    textAlign: "center",
+    lineHeight: 18,
+    marginBottom: 8,
+    paddingHorizontal: 8,
+  },
+  bioLoadingBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 8,
+  },
+  bioLoadingText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
 });

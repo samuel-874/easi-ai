@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 const BIOMETRIC_EMAIL_KEY = 'easi_biometric_email';
 const BIOMETRIC_PASSWORD_KEY = 'easi_biometric_password';
 const BIOMETRIC_ENABLED_KEY = 'easi_biometric_enabled';
+const BIOMETRIC_TRANSFER_PIN_KEY = 'easi_biometric_transfer_pin';
 
 /**
  * Check if this device supports biometrics AND has biometrics enrolled.
@@ -110,6 +111,40 @@ export async function setBiometricEnabledFlag(enabled: boolean): Promise<void> {
 }
 
 /**
+ * Save the user's 6-digit transaction PIN securely for biometric transfer authorization.
+ * This PIN is stored in SecureStore and only accessible after biometric verification.
+ */
+export async function saveTransferPin(pin: string): Promise<void> {
+  console.log('[EXPO LOG][BIOMETRICS] Saving transfer PIN to SecureStore.');
+  await SecureStore.setItemAsync(BIOMETRIC_TRANSFER_PIN_KEY, pin.trim());
+}
+
+/**
+ * Load the stored transfer PIN from SecureStore.
+ * Returns null if no PIN is stored.
+ */
+export async function loadTransferPin(): Promise<string | null> {
+  try {
+    const pin = await SecureStore.getItemAsync(BIOMETRIC_TRANSFER_PIN_KEY);
+    if (pin && pin.trim().length === 6) {
+      return pin.trim();
+    }
+    return null;
+  } catch (err) {
+    console.warn('[EXPO LOG][BIOMETRICS] Error loading transfer PIN:', err);
+    return null;
+  }
+}
+
+/**
+ * Clear the stored transfer PIN from SecureStore.
+ */
+export async function clearTransferPin(): Promise<void> {
+  console.log('[EXPO LOG][BIOMETRICS] Clearing transfer PIN from SecureStore.');
+  await SecureStore.deleteItemAsync(BIOMETRIC_TRANSFER_PIN_KEY);
+}
+
+/**
  * Clear stored biometric credentials (e.g. on logout).
  */
 export async function clearBiometricCredentials(): Promise<void> {
@@ -117,4 +152,5 @@ export async function clearBiometricCredentials(): Promise<void> {
   await SecureStore.deleteItemAsync(BIOMETRIC_EMAIL_KEY);
   await SecureStore.deleteItemAsync(BIOMETRIC_PASSWORD_KEY);
   await SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY);
+  await SecureStore.deleteItemAsync(BIOMETRIC_TRANSFER_PIN_KEY);
 }

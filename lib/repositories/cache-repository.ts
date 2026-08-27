@@ -16,8 +16,7 @@ export class CacheRepository {
   // ─── CHAT SESSIONS ────────────────────────────────────────────────────────
   public async cacheChatSessions(userId: string, sessions: ChatSessionRow[]): Promise<void> {
     try {
-      const db = this.dbService.getDatabase();
-      await db.withTransactionAsync(async () => {
+      await this.dbService.withTransaction(async (db) => {
         await db.runAsync('DELETE FROM chat_sessions WHERE user_id = ?', [userId]);
         for (const s of sessions) {
           await db.runAsync(
@@ -69,8 +68,7 @@ export class CacheRepository {
   // ─── TRANSACTIONS ─────────────────────────────────────────────────────────
   public async cacheTransactions(userId: string, transactions: TransactionRow[]): Promise<void> {
     try {
-      const db = this.dbService.getDatabase();
-      await db.withTransactionAsync(async () => {
+      await this.dbService.withTransaction(async (db) => {
         await db.runAsync('DELETE FROM transactions WHERE user_id = ?', [userId]);
         for (const tx of transactions) {
           await db.runAsync(
@@ -176,8 +174,7 @@ export class CacheRepository {
   // ─── AI MESSAGES ──────────────────────────────────────────────────────────
   public async cacheMessages(sessionId: string, userId: string, messages: CachedChatMessage[]): Promise<void> {
     try {
-      const db = this.dbService.getDatabase();
-      await db.withTransactionAsync(async () => {
+      await this.dbService.withTransaction(async (db) => {
         await db.runAsync('DELETE FROM ai_messages WHERE session_id = ?', [sessionId]);
         for (const m of messages) {
           await db.runAsync(
@@ -228,18 +225,26 @@ export class CacheRepository {
   // ─── BANKS ────────────────────────────────────────────────────────────────
   public async cacheBanks(banks: Array<{ name: string; code: string; slug?: string }>): Promise<void> {
     try {
-      const db = this.dbService.getDatabase();
-      await db.withTransactionAsync(async () => {
+      const validBanks = banks.filter((b) => b && b.code && b.name);
+      if (validBanks.length === 0) return;
+
+      await this.dbService.withTransaction(async (db) => {
         await db.runAsync('DELETE FROM banks');
-        for (const b of banks) {
-          if (!b.code || !b.name) continue;
+        const CHUNK_SIZE = 50;
+        for (let i = 0; i < validBanks.length; i += CHUNK_SIZE) {
+          const chunk = validBanks.slice(i, i + CHUNK_SIZE);
+          const placeholders = chunk.map(() => '(?, ?, ?)').join(', ');
+          const values: any[] = [];
+          for (const b of chunk) {
+            values.push(b.code, b.name, b.slug || '');
+          }
           await db.runAsync(
-            `INSERT OR REPLACE INTO banks (code, name, slug) VALUES (?, ?, ?)`,
-            [b.code, b.name, b.slug || '']
+            `INSERT OR REPLACE INTO banks (code, name, slug) VALUES ${placeholders}`,
+            values
           );
         }
       });
-      console.log(`[EXPO LOG][CACHE_REPO] Cached ${banks.length} banks into SQLite`);
+      console.log(`[EXPO LOG][CACHE_REPO] Cached ${validBanks.length} banks into SQLite`);
     } catch (e) {
       console.error('[EXPO LOG][CACHE_REPO] Error caching banks:', e);
     }
@@ -262,8 +267,7 @@ export class CacheRepository {
 
   public async clearUserCache(userId: string): Promise<void> {
     try {
-      const db = this.dbService.getDatabase();
-      await db.withTransactionAsync(async () => {
+      await this.dbService.withTransaction(async (db) => {
         await db.runAsync('DELETE FROM chat_sessions WHERE user_id = ?', [userId]);
         await db.runAsync('DELETE FROM transactions WHERE user_id = ?', [userId]);
         await db.runAsync('DELETE FROM ai_messages WHERE user_id = ?', [userId]);

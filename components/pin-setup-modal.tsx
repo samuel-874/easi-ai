@@ -12,11 +12,11 @@ import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/lib/auth-context';
 import { useTheme } from '@/lib/theme-context';
 import { useToast } from '@/lib/toast-context';
-import { BottomSheetModal, BottomSheetView, BottomSheetBackdrop } from '@gorhom/bottom-sheet';
+import { BottomSheetModal, BottomSheetScrollView, BottomSheetBackdrop } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function PinSetupModal() {
-  const { user, profile, updatePin, refreshProfile, isLoading: authLoading } = useAuth();
+  const { user, profile, updatePin, refreshProfile, isLoading: authLoading, isUnlocked } = useAuth();
   const { colors } = useTheme();
   const toast = useToast();
   const insets = useSafeAreaInsets();
@@ -26,20 +26,29 @@ export default function PinSetupModal() {
   const [confirmPinValue, setConfirmPinValue] = useState('');
   const [pinError, setPinError] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Track whether the PIN was just saved in this session to prevent the
+  // useEffect from re-presenting the modal before the async profile refresh
+  // updates `profile.pin_hash`.
+  const [pinSaved, setPinSaved] = useState(false);
 
   const sheetRef = useRef<BottomSheetModal>(null);
-  const snapPoints = useMemo(() => ['58%'], []);
+  const snapPoints = useMemo(() => ['85%'], []);
 
-  const isPinMissing = Boolean(user && !authLoading && profile && !profile.pin_hash);
+  // Only show PIN setup when user is fully unlocked (in-app), not during auth transition
+  const isPinMissing = Boolean(user && !authLoading && profile && !profile.pin_hash && !pinSaved && isUnlocked);
 
   // Auto-present when PIN is missing
   useEffect(() => {
     if (isPinMissing) {
-      setPinStage('create');
-      setPinValue('');
-      setConfirmPinValue('');
-      setPinError(false);
-      sheetRef.current?.present();
+      // Small delay to let profile refresh settle after login, preventing a flash
+      const timer = setTimeout(() => {
+        setPinStage('create');
+        setPinValue('');
+        setConfirmPinValue('');
+        setPinError(false);
+        sheetRef.current?.present();
+      }, 600);
+      return () => clearTimeout(timer);
     }
   }, [isPinMissing]);
 
@@ -106,6 +115,7 @@ export default function PinSetupModal() {
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       toast.success('PIN Created!', 'Your 6-digit transaction PIN has been saved.');
+      setPinSaved(true);
       setPinStage('create');
       setPinValue('');
       setConfirmPinValue('');
@@ -137,8 +147,15 @@ export default function PinSetupModal() {
       backgroundStyle={{ backgroundColor: colors.bgCard }}
       handleIndicatorStyle={{ backgroundColor: colors.textMuted }}
       enablePanDownToClose={false}
+      keyboardBehavior="extend"
+      keyboardBlurBehavior="restore"
+      android_keyboardInputMode="adjustResize"
     >
-      <BottomSheetView style={[styles.content, { paddingBottom: insets.bottom + 20 }]}>
+      <BottomSheetScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+      >
         {/* Header Icon */}
         <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
           <Ionicons name="shield-checkmark" size={32} color={colors.primary} />
@@ -201,7 +218,7 @@ export default function PinSetupModal() {
           <Ionicons name="lock-closed-outline" size={14} color={colors.textMuted} />
           <Text style={[styles.footerText, { color: colors.textMuted }]}>Never share your PIN with anyone</Text>
         </View>
-      </BottomSheetView>
+      </BottomSheetScrollView>
     </BottomSheetModal>
   );
 }

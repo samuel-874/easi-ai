@@ -191,20 +191,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!user) return { error: new Error('User not logged in') };
 
     const pinHash = hashPin(pin.trim());
-    console.log('[EXPO LOG][SUPABASE] Updating PIN in profiles for user:', user.id);
-    const { error } = await supabase
-      .from('profiles')
-      .update({ pin_hash: pinHash })
-      .eq('id', user.id);
+    console.log('[EXPO LOG][SUPABASE] Updating PIN via RPC for user:', user.id);
+    const { data, error } = await supabase.rpc('update_user_pin', {
+      p_pin_hash: pinHash,
+    });
 
     if (error) {
-      console.error('[EXPO LOG][SUPABASE] Update PIN failed:', error.message);
-    } else {
-      console.log('[EXPO LOG][SUPABASE] PIN updated successfully.');
-      await fetchProfile(user.id);
+      console.error('[EXPO LOG][SUPABASE] Update PIN RPC failed:', error.message);
+      return { error };
     }
 
-    return { error };
+    // The RPC returns { success: bool, error?: string }
+    if (data && !data.success) {
+      const rpcError = new Error(data.error || 'Failed to update PIN');
+      console.error('[EXPO LOG][SUPABASE] Update PIN RPC returned error:', data.error);
+      return { error: rpcError };
+    }
+
+    console.log('[EXPO LOG][SUPABASE] PIN updated successfully via RPC.');
+    await fetchProfile(user.id);
+    return { error: null };
   };
 
   return (
